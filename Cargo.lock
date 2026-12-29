@@ -5,6 +5,11 @@ version = 4
 [[package]]
 name = "malix-android-bridge"
 version = "0.1.0"
+dependencies = [
+ "malix-gpu",
+ "malix-loader",
+ "malix-orchestrator",
+]
 
 [[package]]
 name = "malix-gpu"
