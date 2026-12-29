@@ -1,6 +1,8 @@
 //! Orquestrador do MALIX-PS3: ciclo de vida da emulação e comunicação com os núcleos.
 
 pub mod bus;
+pub mod gpu_port;
+pub mod machine;
 pub mod spu_port;
 pub mod state;
 

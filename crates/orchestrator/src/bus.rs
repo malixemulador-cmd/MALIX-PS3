@@ -15,6 +15,8 @@ pub enum Message {
     ToCore(u32),
     /// Valor escrito pelo núcleo na sua mailbox de saída.
     FromCore { core: CoreId, value: u32 },
+    /// Comando de desenho enviado à GPU.
+    GpuCmd(malix_gpu::Command),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

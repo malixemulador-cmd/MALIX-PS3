@@ -6,3 +6,5 @@ publish.workspace = true
 
 [dependencies]
 malix-spu = { path = "../spu" }
+malix-gpu = { path = "../gpu" }
+malix-ppu = { path = "../ppu" }

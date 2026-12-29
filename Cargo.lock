@@ -21,6 +21,8 @@ dependencies = [
 name = "malix-orchestrator"
 version = "0.1.0"
 dependencies = [
+ "malix-gpu",
+ "malix-ppu",
  "malix-spu",
 ]
 
