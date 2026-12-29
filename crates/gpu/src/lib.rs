@@ -22,6 +22,9 @@ pub enum Command {
     Clear,
     /// Apresenta o framebuffer de trabalho na tela (troca de buffers).
     Present,
+    /// Preenche um retângulo do buffer de desenho com uma cor 0xAARRGGBB.
+    /// A área é recortada aos limites do quadro.
+    FillRect { x: u32, y: u32, w: u32, h: u32, color: u32 },
 }
 
 struct Buffer {
@@ -85,10 +88,31 @@ impl Gpu {
                     std::mem::swap(&mut self.front, &mut self.back);
                     self.presented += 1;
                 }
+                Command::FillRect { x, y, w, h, color } => {
+                    self.fill_rect(x as usize, y as usize, w as usize, h as usize, color);
+                }
             }
             n += 1;
         }
         n
+    }
+
+    fn fill_rect(&mut self, x: usize, y: usize, w: usize, h: usize, color: u32) {
+        let x1 = (x + w).min(self.width);
+        let y1 = (y + h).min(self.height);
+        if x >= self.width || y >= self.height || x1 <= x || y1 <= y {
+            return;
+        }
+        if x == 0 && y == 0 && x1 == self.width && y1 == self.height {
+            self.back.pixels.fill(color);
+            self.back.uniform = Some(color);
+            return;
+        }
+        for row in y..y1 {
+            let start = row * self.width + x;
+            self.back.pixels[start..start + (x1 - x)].fill(color);
+        }
+        self.back.uniform = None;
     }
 
     /// Último quadro apresentado.
@@ -168,6 +192,29 @@ mod tests {
         gpu.process();
         assert_eq!(gpu.fills(), 2);
         assert_eq!(gpu.presented_frames(), 2);
+    }
+
+    #[test]
+    fn fill_rect_recorta_aos_limites_e_aparece_apos_present() {
+        let mut gpu = Gpu::new(4, 2);
+        // Retângulo de x=2 até o fim da linha 0: o recorte deve cortar o excesso.
+        gpu.push(Command::FillRect { x: 2, y: 0, w: 10, h: 1, color: 0xff00_ff00 });
+        gpu.push(Command::Present);
+        gpu.process();
+        assert_eq!(gpu.pixel(1, 0), Some(0));
+        assert_eq!(gpu.pixel(2, 0), Some(0xff00_ff00));
+        assert_eq!(gpu.pixel(3, 0), Some(0xff00_ff00));
+        assert_eq!(gpu.pixel(0, 1), Some(0));
+    }
+
+    #[test]
+    fn fill_rect_inteiro_marca_buffer_uniforme() {
+        let mut gpu = Gpu::new(4, 2);
+        gpu.push(Command::FillRect { x: 0, y: 0, w: 4, h: 2, color: 0xff00_0001 });
+        gpu.push(Command::Present);
+        gpu.push(Command::Clear); // cor de limpeza padrão é diferente: preenche
+        gpu.process();
+        assert_eq!(gpu.pixel(3, 1), Some(0xff00_0001));
     }
 
     #[test]

@@ -6,6 +6,8 @@
 //!   1 seguido de uma palavra de cor  => SetClearColor
 //!   2                                 => Clear
 //!   3                                 => Present
+//!   4 seguido de três palavras:       => FillRect
+//!        posição (x << 16 | y), tamanho (w << 16 | h), cor
 
 use std::collections::VecDeque;
 use std::time::Instant;
@@ -28,6 +30,7 @@ const SPU_NOP: u32 = 0x4020_0000;
 const FIFO_SET_CLEAR_COLOR: u32 = 1;
 const FIFO_CLEAR: u32 = 2;
 const FIFO_PRESENT: u32 = 3;
+const FIFO_FILL_RECT: u32 = 4;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum MachineError {
@@ -41,7 +44,10 @@ pub enum MachineError {
 pub struct PpuMemory {
     ram: FlatMemory,
     gpu_out: VecDeque<Command>,
-    awaiting_color: bool,
+    /// Comando parcial da FIFO: código e argumentos já recebidos.
+    kind: u32,
+    args: Vec<u32>,
+    need: usize,
     fault: Option<u32>,
 }
 
@@ -50,23 +56,47 @@ impl PpuMemory {
         Self {
             ram: FlatMemory::new(size),
             gpu_out: VecDeque::new(),
-            awaiting_color: false,
+            kind: 0,
+            args: Vec::new(),
+            need: 0,
             fault: None,
         }
     }
 
     fn fifo_write(&mut self, value: u32) {
-        if self.awaiting_color {
-            self.awaiting_color = false;
-            self.gpu_out.push_back(Command::SetClearColor(value));
+        if self.need == 0 {
+            match value {
+                FIFO_SET_CLEAR_COLOR => {
+                    self.kind = value;
+                    self.need = 1;
+                }
+                FIFO_CLEAR => self.gpu_out.push_back(Command::Clear),
+                FIFO_PRESENT => self.gpu_out.push_back(Command::Present),
+                FIFO_FILL_RECT => {
+                    self.kind = value;
+                    self.need = 3;
+                }
+                other => self.fault = Some(other),
+            }
             return;
         }
-        match value {
-            FIFO_SET_CLEAR_COLOR => self.awaiting_color = true,
-            FIFO_CLEAR => self.gpu_out.push_back(Command::Clear),
-            FIFO_PRESENT => self.gpu_out.push_back(Command::Present),
-            other => self.fault = Some(other),
+        self.args.push(value);
+        self.need -= 1;
+        if self.need > 0 {
+            return;
         }
+        let args = std::mem::take(&mut self.args);
+        let cmd = match self.kind {
+            FIFO_SET_CLEAR_COLOR => Command::SetClearColor(args[0]),
+            _ => Command::FillRect {
+                x: args[0] >> 16,
+                y: args[0] & 0xffff,
+                w: args[1] >> 16,
+                h: args[1] & 0xffff,
+                color: args[2],
+            },
+        };
+        self.gpu_out.push_back(cmd);
     }
 }
 
@@ -212,8 +242,8 @@ mod tests {
     fn addi(rd: u32, ra: u32, simm: i16) -> u32 {
         (14 << 26) | (rd << 21) | (ra << 16) | (simm as u16 as u32)
     }
-    fn addis(rd: u32, ra: u32, simm: u16) -> u32 {
-        (15 << 26) | (rd << 21) | (ra << 16) | simm as u32
+    fn addis(rd: u32, ra: u32, simm: i16) -> u32 {
+        (15 << 26) | (rd << 21) | (ra << 16) | (simm as u16 as u32)
     }
     /// stw rS, d(rA)
     fn stw(rs: u32, ra: u32, d: i16) -> u32 {
@@ -259,7 +289,7 @@ mod tests {
         let mut m = Machine::new(0, 4096, Gpu::new(4, 2));
         // r3 = GPU_FIFO_ADDR; cada stw envia uma palavra à fila.
         let program = [
-            addis(3, 0, (GPU_FIFO_ADDR >> 16) as u16),
+            addis(3, 0, (GPU_FIFO_ADDR >> 16) as i16),
             addi(4, 0, FIFO_SET_CLEAR_COLOR as i16),
             stw(4, 3, 0),
             addi(5, 0, 0x7fff),
@@ -278,9 +308,34 @@ mod tests {
     }
 
     #[test]
+    fn ppu_desenha_retangulo_pela_janela_da_gpu() {
+        let mut m = Machine::new(0, 4096, Gpu::new(4, 2));
+        let program = [
+            addis(3, 0, (GPU_FIFO_ADDR >> 16) as i16), // r3 = janela da GPU
+            addi(4, 0, FIFO_FILL_RECT as i16),
+            stw(4, 3, 0),
+            addi(5, 0, 0), // posição (0, 0)
+            stw(5, 3, 0),
+            addis(6, 0, 2), // tamanho 2 x 1: (2 << 16) | 1
+            addi(6, 6, 1),
+            stw(6, 3, 0),
+            addi(7, 0, 0x55), // cor
+            stw(7, 3, 0),
+            addi(4, 0, FIFO_PRESENT as i16),
+            stw(4, 3, 0),
+        ];
+        fill_ppu(&mut m, &program);
+        m.run(program.len() + 2).unwrap();
+        assert_eq!(m.gpu.pixel(0, 0), Some(0x55));
+        assert_eq!(m.gpu.pixel(1, 0), Some(0x55));
+        assert_eq!(m.gpu.pixel(2, 0), Some(0));
+        assert_eq!(m.gpu.presented_frames(), 1);
+    }
+
+    #[test]
     fn palavra_desconhecida_na_janela_da_gpu_e_erro() {
         let mut m = Machine::new(0, 4096, Gpu::new(2, 2));
-        let program = [addis(3, 0, (GPU_FIFO_ADDR >> 16) as u16), addi(4, 0, 99), stw(4, 3, 0)];
+        let program = [addis(3, 0, (GPU_FIFO_ADDR >> 16) as i16), addi(4, 0, 99), stw(4, 3, 0)];
         fill_ppu(&mut m, &program);
         assert_eq!(m.run(3), Err(MachineError::GpuFifo(99)));
     }
@@ -303,7 +358,7 @@ mod tests {
     fn contadores_contam_comandos_da_gpu() {
         let mut m = Machine::new(0, 4096, Gpu::new(4, 2));
         let program = [
-            addis(3, 0, (GPU_FIFO_ADDR >> 16) as u16),
+            addis(3, 0, (GPU_FIFO_ADDR >> 16) as i16),
             addi(4, 0, FIFO_CLEAR as i16),
             stw(4, 3, 0),
             addi(4, 0, FIFO_PRESENT as i16),

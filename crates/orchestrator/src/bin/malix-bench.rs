@@ -12,12 +12,13 @@ use malix_ppu::Memory;
 
 const FIFO_CLEAR: i16 = 2;
 const FIFO_PRESENT: i16 = 3;
+const FIFO_FILL_RECT: i16 = 4;
 
 fn addi(rd: u32, ra: u32, simm: i16) -> u32 {
     (14 << 26) | (rd << 21) | (ra << 16) | (simm as u16 as u32)
 }
-fn addis(rd: u32, ra: u32, simm: u16) -> u32 {
-    (15 << 26) | (rd << 21) | (ra << 16) | simm as u32
+fn addis(rd: u32, ra: u32, simm: i16) -> u32 {
+    (15 << 26) | (rd << 21) | (ra << 16) | (simm as u16 as u32)
 }
 fn stw(rs: u32, ra: u32, d: i16) -> u32 {
     (36 << 26) | (rs << 21) | (ra << 16) | (d as u16 as u32)
@@ -33,14 +34,24 @@ fn main() {
         .and_then(|s| s.parse().ok())
         .unwrap_or(20_000);
 
-    // Laço: r3 = janela da GPU; envia Clear e Present; volta ao início.
+    // Laço: Clear, um retângulo de 640x360 na origem, Present; volta ao início.
+    // r3 = janela da GPU; r4 = código; r5..r7 = argumentos.
     let program = [
-        addis(3, 0, (GPU_FIFO_ADDR >> 16) as u16),
+        addis(3, 0, (GPU_FIFO_ADDR >> 16) as i16),
         addi(4, 0, FIFO_CLEAR),
         stw(4, 3, 0),
+        addi(4, 0, FIFO_FILL_RECT),
+        stw(4, 3, 0),
+        addi(5, 0, 0), // posição (0, 0)
+        stw(5, 3, 0),
+        addis(6, 0, 640), // 640 << 16
+        addi(6, 6, 360), // | 360
+        stw(6, 3, 0),
+        addi(7, 0, 0x7fff), // cor
+        stw(7, 3, 0),
         addi(4, 0, FIFO_PRESENT),
         stw(4, 3, 0),
-        b(-20),
+        b(-56),
     ];
 
     let mut m = Machine::new(0, 4096, Gpu::default());
