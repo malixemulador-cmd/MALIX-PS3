@@ -58,11 +58,13 @@ fn area(r: Rect) -> usize {
 /// Assim, desenhos espalhados não viram um retângulo gigante, como aconteceria com uma
 /// caixa única.
 fn merge_closest(rects: &mut Vec<Rect>) {
-    let mut best = (0usize, 1usize, usize::MAX);
+    // O custo pode ser negativo quando os retângulos se sobrepõem (a união tem menos área
+    // que a soma), por isso é calculado com sinal.
+    let mut best = (0usize, 1usize, i64::MAX);
     for i in 0..rects.len() {
         for j in (i + 1)..rects.len() {
             let u = rects[i].union(rects[j]);
-            let cost = area(u) - area(rects[i]) - area(rects[j]);
+            let cost = area(u) as i64 - area(rects[i]) as i64 - area(rects[j]) as i64;
             if cost < best.2 {
                 best = (i, j, cost);
             }
@@ -358,6 +360,82 @@ mod tests {
         // Os dois vizinhos em x=0..2 se fundem; o distante em x=100 fica separado.
         assert!(rects.contains(&Rect { x0: 100, y0: 0, x1: 101, y1: 1 }));
         assert!(rects.contains(&Rect { x0: 0, y0: 0, x1: 2, y1: 1 }));
+    }
+
+    /// Modelo de referência simples: preenchimento completo, sem nenhuma otimização.
+    struct Reference {
+        w: usize,
+        h: usize,
+        clear: u32,
+        back: Vec<u32>,
+        front: Vec<u32>,
+    }
+
+    impl Reference {
+        fn new(w: usize, h: usize) -> Self {
+            Self { w, h, clear: 0xff00_0000, back: vec![0; w * h], front: vec![0; w * h] }
+        }
+        fn apply(&mut self, cmd: Command) {
+            match cmd {
+                Command::SetClearColor(c) => self.clear = c,
+                Command::Clear => self.back.fill(self.clear),
+                Command::Present => std::mem::swap(&mut self.front, &mut self.back),
+                Command::FillRect { x, y, w, h, color } => {
+                    let (x, y, w, h) = (x as usize, y as usize, w as usize, h as usize);
+                    for row in y..(y + h).min(self.h) {
+                        for col in x..(x + w).min(self.w) {
+                            self.back[row * self.w + col] = color;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Gerador congruencial linear determinístico, para testes reproduzíveis.
+    struct Lcg(u64);
+    impl Lcg {
+        fn next(&mut self, bound: u64) -> u64 {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (self.0 >> 33) % bound
+        }
+    }
+
+    #[test]
+    fn invariante_bate_com_modelo_de_referencia() {
+        const CORES: [u32; 4] = [0xff00_0000, 0xff11_1111, 0xff22_2222, 0xff33_3333];
+        for &(w, h) in &[(13usize, 9usize), (32, 16)] {
+            for seed in 1..=4u64 {
+                let mut rng = Lcg(seed * 7919 + w as u64);
+                let mut gpu = Gpu::new(w, h);
+                let mut reference = Reference::new(w, h);
+                for step in 0..3000 {
+                    let cmd = match rng.next(10) {
+                        0 => Command::SetClearColor(CORES[rng.next(4) as usize]),
+                        1 | 2 => Command::Clear,
+                        3 => Command::Present,
+                        _ => Command::FillRect {
+                            x: rng.next(w as u64 + 4) as u32,
+                            y: rng.next(h as u64 + 4) as u32,
+                            w: rng.next(w as u64 + 4) as u32,
+                            h: rng.next(h as u64 + 4) as u32,
+                            color: CORES[rng.next(4) as usize],
+                        },
+                    };
+                    gpu.push(cmd);
+                    gpu.process();
+                    reference.apply(cmd);
+                    assert_eq!(
+                        gpu.back.pixels, reference.back,
+                        "buffer de desenho divergiu no passo {step} (seed {seed}, {w}x{h}, {cmd:?})"
+                    );
+                    assert_eq!(
+                        gpu.front.pixels, reference.front,
+                        "tela divergiu no passo {step} (seed {seed}, {w}x{h}, {cmd:?})"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
