@@ -473,6 +473,75 @@ mod tests {
     }
 
     #[test]
+    fn retangulo_de_tamanho_zero_nao_escreve_nada() {
+        let mut gpu = Gpu::new(4, 4);
+        gpu.push(Command::FillRect { x: 1, y: 1, w: 0, h: 2, color: 0xff00_ff00 });
+        gpu.push(Command::FillRect { x: 1, y: 1, w: 2, h: 0, color: 0xff00_ff00 });
+        gpu.process();
+        assert_eq!(gpu.pixels_written(), 0);
+        assert!(gpu.back.dirty.is_empty());
+    }
+
+    #[test]
+    fn retangulo_fora_da_tela_nao_escreve_nada() {
+        let mut gpu = Gpu::new(4, 4);
+        gpu.push(Command::FillRect { x: 4, y: 0, w: 3, h: 3, color: 0xff00_ff00 });
+        gpu.push(Command::FillRect { x: 0, y: 4, w: 3, h: 3, color: 0xff00_ff00 });
+        gpu.push(Command::FillRect { x: u32::MAX, y: u32::MAX, w: u32::MAX, h: u32::MAX, color: 1 });
+        gpu.process();
+        assert_eq!(gpu.pixels_written(), 0);
+        assert!(gpu.back.dirty.is_empty());
+    }
+
+    #[test]
+    fn retangulo_que_cruza_a_borda_e_recortado() {
+        let mut gpu = Gpu::new(4, 4);
+        // Começa dentro e estoura a borda direita e inferior: só 1 pixel (3,3) é escrito.
+        gpu.push(Command::FillRect { x: 3, y: 3, w: 100, h: 100, color: 0xff00_ff00 });
+        gpu.process();
+        assert_eq!(gpu.pixels_written(), 1);
+        assert_eq!(gpu.back.dirty, vec![Rect { x0: 3, y0: 3, x1: 4, y1: 4 }]);
+    }
+
+    #[test]
+    fn retangulos_sobrepostos_sao_limpos_pelo_clear() {
+        let mut gpu = Gpu::new(16, 16);
+        gpu.push(Command::SetClearColor(0xff00_00aa));
+        gpu.push(Command::Clear);
+        gpu.push(Command::Present); // A com fundo c; B (fundo 0) vai ao back
+        gpu.push(Command::Clear); // B preenchido com c
+        gpu.push(Command::Present); // A de volta ao back, fundo c, sem sujeira
+        // Muitos retângulos sobrepostos, para forçar fusões.
+        for i in 0..(MAX_DIRTY as u32 * 3) {
+            gpu.push(Command::FillRect { x: i % 5, y: i % 4, w: 6, h: 6, color: 0xff00_ff00 });
+        }
+        gpu.push(Command::Clear); // deve desfazer tudo que foi desenhado
+        gpu.push(Command::Present);
+        gpu.process();
+        assert!(gpu.front().iter().all(|&p| p == 0xff00_00aa));
+    }
+
+    #[test]
+    fn fusao_nunca_deixa_pixels_sujos_fora_da_lista() {
+        // Versão determinística e menor do teste de equivalência, focada em desenhos
+        // sobrepostos e depois um Clear com a mesma cor de fundo.
+        let mut gpu = Gpu::new(20, 20);
+        gpu.push(Command::SetClearColor(0xff00_0011));
+        gpu.push(Command::Clear);
+        gpu.push(Command::Present);
+        gpu.push(Command::Clear);
+        gpu.push(Command::Present);
+        for i in 0..20u32 {
+            gpu.push(Command::FillRect { x: i, y: (i * 7) % 20, w: 3, h: 3, color: 0xff00_0099 });
+        }
+        gpu.push(Command::Clear);
+        gpu.push(Command::Present);
+        gpu.process();
+        assert!(gpu.front().iter().all(|&p| p == 0xff00_0011));
+        assert!(gpu.back.dirty.len() <= MAX_DIRTY);
+    }
+
+    #[test]
     fn pixel_fora_do_quadro_e_none() {
         let gpu = Gpu::new(2, 2);
         assert_eq!(gpu.pixel(2, 0), None);
