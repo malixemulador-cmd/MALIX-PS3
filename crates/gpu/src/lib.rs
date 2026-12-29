@@ -4,15 +4,17 @@
 //! O mapeamento para os métodos reais do RSX fica como trabalho futuro, e o backend de
 //! renderização (Vulkan, por exemplo) substituirá a rasterização em software.
 //!
-//! Cada buffer guarda uma cor de fundo `bg` e uma região suja `dirty`. Invariante: todo
-//! pixel fora de `dirty` tem a cor `bg`. Um `Clear` só precisa preencher a região suja
-//! quando a cor coincide com `bg`, e um retângulo que cobre o quadro inteiro zera a região
-//! suja. Qualquer futura operação de desenho deve atualizar `dirty`.
+//! Cada buffer guarda uma cor de fundo `bg` e uma lista de retângulos sujos `dirty`.
+//! Invariante: todo pixel fora de `dirty` tem a cor `bg`. Um `Clear` com a cor `bg` só
+//! preenche os retângulos sujos. Quando a lista passa de `MAX_DIRTY` entradas, ela é
+//! reduzida ao retângulo que engloba tudo, para limitar o custo de manter a lista.
 
 use std::collections::VecDeque;
 
 pub const DEFAULT_WIDTH: usize = 1280;
 pub const DEFAULT_HEIGHT: usize = 720;
+/// Máximo de retângulos sujos guardados por buffer antes de virar um só.
+pub const MAX_DIRTY: usize = 8;
 
 /// Comandos internos da GPU.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,13 +54,13 @@ struct Buffer {
     pixels: Vec<u32>,
     /// Cor de todos os pixels fora de `dirty`.
     bg: u32,
-    /// Região que pode diferir de `bg`. `None` quando o buffer é uniforme em `bg`.
-    dirty: Option<Rect>,
+    /// Retângulos que podem diferir de `bg`. Vazio quando o buffer é uniforme em `bg`.
+    dirty: Vec<Rect>,
 }
 
 impl Buffer {
     fn new(len: usize, color: u32) -> Self {
-        Self { pixels: vec![color; len], bg: color, dirty: None }
+        Self { pixels: vec![color; len], bg: color, dirty: Vec::new() }
     }
 }
 
@@ -73,6 +75,7 @@ pub struct Gpu {
     fifo: VecDeque<Command>,
     presented: u64,
     fills: u64,
+    written: u64,
 }
 
 impl Gpu {
@@ -87,6 +90,7 @@ impl Gpu {
             fifo: VecDeque::new(),
             presented: 0,
             fills: 0,
+            written: 0,
         }
     }
 
@@ -116,30 +120,32 @@ impl Gpu {
 
     fn clear_back(&mut self) {
         let c = self.clear_color;
-        match (self.back.bg == c, self.back.dirty) {
-            // Já é c em toda a área: nada a fazer.
-            (true, None) => {}
-            // Fundo igual: basta limpar a região suja.
-            (true, Some(r)) => {
+        if self.back.bg == c {
+            // Só os retângulos sujos podem diferir do fundo.
+            if self.back.dirty.is_empty() {
+                return;
+            }
+            let rects = std::mem::take(&mut self.back.dirty);
+            for r in rects {
                 self.fill_region(r, c);
-                self.back.dirty = None;
-                self.fills += 1;
             }
-            // Fundo diferente: é preciso preencher o quadro inteiro.
-            (false, _) => {
-                self.back.pixels.fill(c);
-                self.back.bg = c;
-                self.back.dirty = None;
-                self.fills += 1;
-            }
+        } else {
+            // Fundo diferente: preenche o quadro inteiro.
+            self.back.pixels.fill(c);
+            self.written += self.back.pixels.len() as u64;
+            self.back.bg = c;
+            self.back.dirty.clear();
         }
+        self.fills += 1;
     }
 
     fn fill_region(&mut self, r: Rect, color: u32) {
+        let w = r.x1 - r.x0;
         for row in r.y0..r.y1 {
             let start = row * self.width + r.x0;
-            self.back.pixels[start..start + (r.x1 - r.x0)].fill(color);
+            self.back.pixels[start..start + w].fill(color);
         }
+        self.written += ((r.y1 - r.y0) * w) as u64;
     }
 
     fn fill_rect(&mut self, x: usize, y: usize, w: usize, h: usize, color: u32) {
@@ -151,15 +157,22 @@ impl Gpu {
         let r = Rect { x0: x, y0: y, x1, y1 };
         if x == 0 && y == 0 && x1 == self.width && y1 == self.height {
             self.back.pixels.fill(color);
+            self.written += self.back.pixels.len() as u64;
             self.back.bg = color;
-            self.back.dirty = None;
+            self.back.dirty.clear();
             return;
         }
         self.fill_region(r, color);
-        self.back.dirty = Some(match self.back.dirty {
-            Some(d) => d.union(r),
-            None => r,
-        });
+        self.back.dirty.push(r);
+        if self.back.dirty.len() > MAX_DIRTY {
+            let bbox = self
+                .back
+                .dirty
+                .drain(..)
+                .reduce(Rect::union)
+                .expect("lista não vazia");
+            self.back.dirty.push(bbox);
+        }
     }
 
     /// Último quadro apresentado.
@@ -182,6 +195,11 @@ impl Gpu {
     /// Quantas vezes um `Clear` precisou preencher pixels de fato.
     pub fn fills(&self) -> u64 {
         self.fills
+    }
+
+    /// Total de pixels escritos por limpezas e desenhos, para medir o trabalho real.
+    pub fn pixels_written(&self) -> u64 {
+        self.written
     }
 
     pub fn pending(&self) -> usize {
@@ -260,6 +278,23 @@ mod tests {
     }
 
     #[test]
+    fn retangulos_distantes_nao_forcam_limpeza_da_area_entre_eles() {
+        let mut gpu = Gpu::new(16, 16);
+        gpu.push(Command::SetClearColor(0xff00_00aa));
+        gpu.push(Command::Clear); // fundo c no buffer A
+        gpu.push(Command::Present); // A -> tela; B tem fundo 0
+        gpu.push(Command::Clear); // B: preenche tudo (256 pixels)
+        gpu.push(Command::Present); // B -> tela; A volta com fundo c
+        gpu.push(Command::FillRect { x: 0, y: 0, w: 1, h: 1, color: 0xff00_ff00 });
+        gpu.push(Command::FillRect { x: 15, y: 15, w: 1, h: 1, color: 0xff00_ff00 });
+        gpu.process();
+        let before = gpu.pixels_written();
+        gpu.push(Command::Clear); // fundo c: só os dois pixels sujos
+        gpu.process();
+        assert_eq!(gpu.pixels_written() - before, 2);
+    }
+
+    #[test]
     fn fill_rect_recorta_aos_limites_e_aparece_apos_present() {
         let mut gpu = Gpu::new(4, 2);
         // Retângulo de x=2 até o fim da linha 0: o recorte deve cortar o excesso.
@@ -280,6 +315,17 @@ mod tests {
         gpu.push(Command::Clear); // cor de limpeza padrão é diferente: preenche
         gpu.process();
         assert_eq!(gpu.pixel(3, 1), Some(0xff00_0001));
+    }
+
+    #[test]
+    fn lista_suja_excedendo_o_limite_vira_um_retangulo() {
+        let mut gpu = Gpu::new(32, 2);
+        // MAX_DIRTY + 1 retângulos: o último estouro colapsa a lista em um só.
+        for i in 0..=(MAX_DIRTY as u32) {
+            gpu.push(Command::FillRect { x: i, y: 0, w: 1, h: 1, color: 0xff00_ff00 });
+        }
+        gpu.process();
+        assert_eq!(gpu.back.dirty.len(), 1);
     }
 
     #[test]
