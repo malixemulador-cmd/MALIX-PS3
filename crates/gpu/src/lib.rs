@@ -3,6 +3,10 @@
 //! Os comandos aqui são um protocolo interno do MALIX, não a tabela de métodos do RSX.
 //! O mapeamento para os métodos reais do RSX fica como trabalho futuro, e o backend de
 //! renderização (Vulkan, por exemplo) substituirá a rasterização em software.
+//!
+//! Cada buffer guarda se está uniforme (toda a área com uma só cor). Um `Clear` com a
+//! mesma cor de um buffer já uniforme é ignorado. Qualquer futura operação de desenho
+//! deve invalidar esse estado.
 
 use std::collections::VecDeque;
 
@@ -16,32 +20,47 @@ pub enum Command {
     SetClearColor(u32),
     /// Limpa o framebuffer de trabalho com a cor de limpeza.
     Clear,
-    /// Apresenta o framebuffer de trabalho na tela.
+    /// Apresenta o framebuffer de trabalho na tela (troca de buffers).
     Present,
+}
+
+struct Buffer {
+    pixels: Vec<u32>,
+    /// `Some(cor)` quando todos os pixels já têm essa cor.
+    uniform: Option<u32>,
+}
+
+impl Buffer {
+    fn new(len: usize, color: u32) -> Self {
+        Self { pixels: vec![color; len], uniform: Some(color) }
+    }
 }
 
 pub struct Gpu {
     width: usize,
     height: usize,
     clear_color: u32,
-    /// Framebuffer de trabalho, ARGB 0xAARRGGBB, linha a linha.
-    back: Vec<u32>,
-    /// Último quadro apresentado.
-    front: Vec<u32>,
+    /// Buffer de desenho.
+    back: Buffer,
+    /// Buffer exibido na tela.
+    front: Buffer,
     fifo: VecDeque<Command>,
     presented: u64,
+    fills: u64,
 }
 
 impl Gpu {
     pub fn new(width: usize, height: usize) -> Self {
+        let len = width * height;
         Self {
             width,
             height,
             clear_color: 0xff00_0000,
-            back: vec![0; width * height],
-            front: vec![0; width * height],
+            back: Buffer::new(len, 0),
+            front: Buffer::new(len, 0),
             fifo: VecDeque::new(),
             presented: 0,
+            fills: 0,
         }
     }
 
@@ -55,10 +74,14 @@ impl Gpu {
         while let Some(cmd) = self.fifo.pop_front() {
             match cmd {
                 Command::SetClearColor(c) => self.clear_color = c,
-                Command::Clear => self.back.fill(self.clear_color),
+                Command::Clear => {
+                    if self.back.uniform != Some(self.clear_color) {
+                        self.back.pixels.fill(self.clear_color);
+                        self.back.uniform = Some(self.clear_color);
+                        self.fills += 1;
+                    }
+                }
                 Command::Present => {
-                    // Troca de buffers: sem copiar o quadro. O novo alvo de desenho é o
-                    // buffer antigo da tela, que pode conter dados de quadros anteriores.
                     std::mem::swap(&mut self.front, &mut self.back);
                     self.presented += 1;
                 }
@@ -70,12 +93,12 @@ impl Gpu {
 
     /// Último quadro apresentado.
     pub fn front(&self) -> &[u32] {
-        &self.front
+        &self.front.pixels
     }
 
     pub fn pixel(&self, x: usize, y: usize) -> Option<u32> {
         if x < self.width && y < self.height {
-            Some(self.front[y * self.width + x])
+            Some(self.front.pixels[y * self.width + x])
         } else {
             None
         }
@@ -83,6 +106,11 @@ impl Gpu {
 
     pub fn presented_frames(&self) -> u64 {
         self.presented
+    }
+
+    /// Quantas vezes um `Clear` precisou preencher o buffer de fato.
+    pub fn fills(&self) -> u64 {
+        self.fills
     }
 
     pub fn pending(&self) -> usize {
@@ -125,6 +153,20 @@ mod tests {
         gpu.push(Command::Present);
         gpu.process();
         assert_eq!(gpu.pixel(0, 0), Some(0));
+        assert_eq!(gpu.presented_frames(), 2);
+    }
+
+    #[test]
+    fn clear_com_buffer_ja_uniforme_nao_preenche_de_novo() {
+        let mut gpu = Gpu::new(4, 2);
+        gpu.push(Command::SetClearColor(0xff00_00aa));
+        gpu.push(Command::Clear); // back era 0: preenche
+        gpu.push(Command::Present); // troca: front = c, back = 0 uniforme
+        gpu.push(Command::Clear); // back = 0 != c: preenche
+        gpu.push(Command::Present); // troca: front = 0, back = c uniforme
+        gpu.push(Command::Clear); // back = c já uniforme: ignorado
+        gpu.process();
+        assert_eq!(gpu.fills(), 2);
         assert_eq!(gpu.presented_frames(), 2);
     }
 
