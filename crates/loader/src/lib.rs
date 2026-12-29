@@ -71,6 +71,12 @@ pub fn load_elf64(image: &[u8], mem: &mut impl Memory) -> Result<Loaded, LoadErr
         let filesz = be64(image, ph + 32)? as usize;
         let memsz = be64(image, ph + 40)?;
 
+        // O segmento inteiro (incluindo BSS) precisa caber na memória, senão a escrita
+        // estouraria o vetor da RAM.
+        let end = vaddr.checked_add(memsz).ok_or(LoadError::SegmentOutOfBounds)?;
+        if end > mem.size() || (filesz as u64) > memsz {
+            return Err(LoadError::SegmentOutOfBounds);
+        }
         let data = image
             .get(offset..offset + filesz)
             .ok_or(LoadError::SegmentOutOfBounds)?;
@@ -140,6 +146,13 @@ mod tests {
         img[18..20].copy_from_slice(&3u16.to_be_bytes()); // x86
         let mut mem = FlatMemory::new(16);
         assert_eq!(load_elf64(&img, &mut mem), Err(LoadError::WrongMachine(3)));
+    }
+
+    #[test]
+    fn segmento_fora_da_memoria_e_rejeitado_sem_panico() {
+        let img = build_elf(0x100, 0x1000, &[1, 2, 3, 4], 4);
+        let mut mem = FlatMemory::new(0x200);
+        assert_eq!(load_elf64(&img, &mut mem), Err(LoadError::SegmentOutOfBounds));
     }
 
     #[test]

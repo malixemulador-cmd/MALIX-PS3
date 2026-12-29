@@ -101,6 +101,9 @@ impl PpuMemory {
 }
 
 impl Memory for PpuMemory {
+    fn size(&self) -> u64 {
+        self.ram.size()
+    }
     fn read_u8(&self, addr: u64) -> u8 {
         if addr == GPU_FIFO_ADDR { 0 } else { self.ram.read_u8(addr) }
     }

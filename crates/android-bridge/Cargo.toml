@@ -4,3 +4,12 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 license.workspace = true
+
+[lib]
+# cdylib gera a .so que o app Android carrega; rlib permite testes em Rust.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+malix-gpu = { path = "../gpu" }
+malix-loader = { path = "../loader" }
+malix-orchestrator = { path = "../orchestrator" }

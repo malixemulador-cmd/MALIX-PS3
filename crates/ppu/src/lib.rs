@@ -4,6 +4,8 @@
 
 /// Acesso à memória do PS3, abstraído para permitir testes com memória simples.
 pub trait Memory {
+    /// Tamanho da memória endereçável, em bytes.
+    fn size(&self) -> u64;
     fn read_u8(&self, addr: u64) -> u8;
     fn read_u16(&self, addr: u64) -> u16;
     fn read_u32(&self, addr: u64) -> u32;
@@ -39,6 +41,9 @@ impl FlatMemory {
 }
 
 impl Memory for FlatMemory {
+    fn size(&self) -> u64 {
+        self.bytes.len() as u64
+    }
     fn read_u8(&self, addr: u64) -> u8 {
         self.slice::<1>(addr)[0]
     }
