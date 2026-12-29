@@ -6,8 +6,8 @@
 //!
 //! Cada buffer guarda uma cor de fundo `bg` e uma lista de retângulos sujos `dirty`.
 //! Invariante: todo pixel fora de `dirty` tem a cor `bg`. Um `Clear` com a cor `bg` só
-//! preenche os retângulos sujos. Quando a lista passa de `MAX_DIRTY` entradas, ela é
-//! reduzida ao retângulo que engloba tudo, para limitar o custo de manter a lista.
+//! preenche os retângulos sujos. Quando a lista passa de `MAX_DIRTY` entradas, o par mais
+//! barato de fundir é unido, para limitar o custo de manter a lista.
 
 use std::collections::VecDeque;
 
@@ -48,6 +48,30 @@ impl Rect {
             y1: self.y1.max(other.y1),
         }
     }
+}
+
+fn area(r: Rect) -> usize {
+    (r.x1 - r.x0) * (r.y1 - r.y0)
+}
+
+/// Funde o par de retângulos cuja união cresce menos em área. Reduz a lista em um.
+/// Assim, desenhos espalhados não viram um retângulo gigante, como aconteceria com uma
+/// caixa única.
+fn merge_closest(rects: &mut Vec<Rect>) {
+    let mut best = (0usize, 1usize, usize::MAX);
+    for i in 0..rects.len() {
+        for j in (i + 1)..rects.len() {
+            let u = rects[i].union(rects[j]);
+            let cost = area(u) - area(rects[i]) - area(rects[j]);
+            if cost < best.2 {
+                best = (i, j, cost);
+            }
+        }
+    }
+    let (i, j, _) = best;
+    let merged = rects[i].union(rects[j]);
+    rects.swap_remove(j);
+    rects[i] = merged;
 }
 
 struct Buffer {
@@ -165,13 +189,7 @@ impl Gpu {
         self.fill_region(r, color);
         self.back.dirty.push(r);
         if self.back.dirty.len() > MAX_DIRTY {
-            let bbox = self
-                .back
-                .dirty
-                .drain(..)
-                .reduce(Rect::union)
-                .expect("lista não vazia");
-            self.back.dirty.push(bbox);
+            merge_closest(&mut self.back.dirty);
         }
     }
 
@@ -318,14 +336,28 @@ mod tests {
     }
 
     #[test]
-    fn lista_suja_excedendo_o_limite_vira_um_retangulo() {
+    fn lista_suja_excedendo_o_limite_funde_e_mantem_o_limite() {
         let mut gpu = Gpu::new(32, 2);
-        // MAX_DIRTY + 1 retângulos: o último estouro colapsa a lista em um só.
+        // MAX_DIRTY + 1 retângulos: o excesso funde o par mais barato, sem passar do limite.
         for i in 0..=(MAX_DIRTY as u32) {
-            gpu.push(Command::FillRect { x: i, y: 0, w: 1, h: 1, color: 0xff00_ff00 });
+            gpu.push(Command::FillRect { x: i * 2, y: 0, w: 1, h: 1, color: 0xff00_ff00 });
         }
         gpu.process();
-        assert_eq!(gpu.back.dirty.len(), 1);
+        assert_eq!(gpu.back.dirty.len(), MAX_DIRTY);
+    }
+
+    #[test]
+    fn fusao_prefere_o_par_mais_proximo() {
+        let mut rects = vec![
+            Rect { x0: 0, y0: 0, x1: 1, y1: 1 },
+            Rect { x0: 100, y0: 0, x1: 101, y1: 1 },
+            Rect { x0: 1, y0: 0, x1: 2, y1: 1 },
+        ];
+        merge_closest(&mut rects);
+        assert_eq!(rects.len(), 2);
+        // Os dois vizinhos em x=0..2 se fundem; o distante em x=100 fica separado.
+        assert!(rects.contains(&Rect { x0: 100, y0: 0, x1: 101, y1: 1 }));
+        assert!(rects.contains(&Rect { x0: 0, y0: 0, x1: 2, y1: 1 }));
     }
 
     #[test]
