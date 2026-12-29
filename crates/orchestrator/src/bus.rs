@@ -11,6 +11,10 @@ pub enum Message {
     Shutdown,
     /// Sinal de progresso de um núcleo (ex.: ciclos executados).
     Heartbeat { core: CoreId, cycles: u64 },
+    /// Valor enviado pelo orquestrador à mailbox de entrada de um SPU.
+    ToCore(u32),
+    /// Valor escrito pelo núcleo na sua mailbox de saída.
+    FromCore { core: CoreId, value: u32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

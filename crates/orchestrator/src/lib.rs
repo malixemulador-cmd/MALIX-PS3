@@ -1,6 +1,7 @@
 //! Orquestrador do MALIX-PS3: ciclo de vida da emulação e comunicação com os núcleos.
 
 pub mod bus;
+pub mod spu_port;
 pub mod state;
 
 pub use bus::{link, CoreEndpoint, CoreHandle, CoreId, Message};
@@ -26,6 +27,11 @@ impl Orchestrator {
         let (handle, endpoint) = link(id);
         self.cores.push(handle);
         endpoint
+    }
+
+    /// Lado do orquestrador de um núcleo já registrado.
+    pub fn handle(&self, id: CoreId) -> Option<&CoreHandle> {
+        self.cores.iter().find(|h| h.id == id)
     }
 
     /// Aplica um evento ao estado global e propaga o comando aos núcleos.

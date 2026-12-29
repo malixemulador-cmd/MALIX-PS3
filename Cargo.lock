@@ -20,6 +20,9 @@ dependencies = [
 [[package]]
 name = "malix-orchestrator"
 version = "0.1.0"
+dependencies = [
+ "malix-spu",
+]
 
 [[package]]
 name = "malix-ppu"

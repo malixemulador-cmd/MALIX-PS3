@@ -1,28 +1,55 @@
 //! Núcleo SPU (Synergistic Processing Unit) do Cell. Interpretador mínimo:
-//! 128 registradores de 128 bits, memória local de 256 KiB e um subconjunto de instruções.
-//! Operações escalares usam o slot preferencial (palavra 0), como no hardware.
+//! 128 registradores de 128 bits, memória local de 256 KiB, mailboxes via canais
+//! (rdch/wrch) e um subconjunto de instruções. Operações escalares usam o slot preferencial.
+
+use std::collections::VecDeque;
 
 pub const LOCAL_STORE_SIZE: usize = 256 * 1024;
+
+/// Canal de leitura da mailbox de entrada (preenchida pelo orquestrador).
+pub const CH_IN_MBOX: u32 = 29;
+/// Canal de escrita da mailbox de saída (lida pelo orquestrador).
+pub const CH_OUT_MBOX: u32 = 28;
+/// Profundidade da mailbox de entrada, como no hardware (4 entradas).
+pub const IN_MBOX_DEPTH: usize = 4;
+/// Profundidade da mailbox de saída, como no hardware (1 entrada).
+pub const OUT_MBOX_DEPTH: usize = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StepError {
     IllegalInstruction { pc: u32, word: u32 },
+    UnsupportedChannel { pc: u32, channel: u32 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Executed,
+    /// Instrução bloqueada (ex.: leitura de mailbox vazia). O PC não avança.
+    Stalled,
 }
 
 pub struct Spu {
-    /// Registradores de 128 bits, representados como 4 palavras de 32 bits (lane 0 = mais significativa).
+    /// Registradores de 128 bits, como 4 palavras de 32 bits (lane 0 = mais significativa).
     pub regs: [[u32; 4]; 128],
     /// Memória local (LS), endereçada em bytes, big-endian.
     pub ls: Vec<u8>,
     pub pc: u32,
+    pub in_mbox: VecDeque<u32>,
+    pub out_mbox: VecDeque<u32>,
 }
 
 impl Spu {
     pub fn new(entry: u32) -> Self {
-        Self { regs: [[0; 4]; 128], ls: vec![0; LOCAL_STORE_SIZE], pc: entry }
+        Self {
+            regs: [[0; 4]; 128],
+            ls: vec![0; LOCAL_STORE_SIZE],
+            pc: entry,
+            in_mbox: VecDeque::with_capacity(IN_MBOX_DEPTH),
+            out_mbox: VecDeque::with_capacity(OUT_MBOX_DEPTH),
+        }
     }
 
-    /// Endereço de quadword: alinhado a 16 bytes e dentro da LS (o hardware ignora os bits altos).
+    /// Endereço de quadword: alinhado a 16 bytes e dentro da LS.
     fn quad_addr(addr: u32) -> usize {
         (addr as usize) & (LOCAL_STORE_SIZE - 1) & !0xf
     }
@@ -46,7 +73,7 @@ impl Spu {
     }
 
     /// Executa uma instrução no PC atual. O PC é em bytes e alinhado a 4.
-    pub fn step(&mut self) -> Result<(), StepError> {
+    pub fn step(&mut self) -> Result<Step, StepError> {
         let a = self.pc as usize & (LOCAL_STORE_SIZE - 1);
         let word = u32::from_be_bytes(self.ls[a..a + 4].try_into().unwrap());
         let illegal = StepError::IllegalInstruction { pc: self.pc, word };
@@ -61,8 +88,28 @@ impl Spu {
         // Extensão de sinal de 10 bits.
         let i10 = ((((word >> 14) & 0x3ff) as i32) << 22) >> 22;
 
-        if op9 == 0x81 {
-            // il rT, I16: carrega imediato (com sinal) em todas as palavras
+        if op11 == 0x00d {
+            // rdch rT, CH: lê canal; bloqueia se a mailbox de entrada estiver vazia
+            let ch = ra as u32;
+            if ch != CH_IN_MBOX {
+                return Err(StepError::UnsupportedChannel { pc: self.pc, channel: ch });
+            }
+            match self.in_mbox.pop_front() {
+                Some(v) => self.regs[rt] = [v, 0, 0, 0],
+                None => return Ok(Step::Stalled),
+            }
+        } else if op11 == 0x10d {
+            // wrch CH, rT: escreve canal; bloqueia se a mailbox de saída estiver cheia
+            let ch = ra as u32;
+            if ch != CH_OUT_MBOX {
+                return Err(StepError::UnsupportedChannel { pc: self.pc, channel: ch });
+            }
+            if self.out_mbox.len() >= OUT_MBOX_DEPTH {
+                return Ok(Step::Stalled);
+            }
+            self.out_mbox.push_back(self.regs[rt][0]);
+        } else if op9 == 0x81 {
+            // il rT, I16: carrega imediato em todas as palavras
             let v = i16v as u32;
             self.regs[rt] = [v; 4];
         } else if op11 == 0x0c0 {
@@ -98,7 +145,7 @@ impl Spu {
             return Err(illegal);
         }
         self.pc = self.pc.wrapping_add(4);
-        Ok(())
+        Ok(Step::Executed)
     }
 }
 
@@ -122,12 +169,18 @@ mod tests {
     fn a(rt: u32, ra: u32, rb: u32) -> u32 {
         (0x0c0 << 21) | (rb << 14) | (ra << 7) | rt
     }
+    fn rdch(rt: u32, ch: u32) -> u32 {
+        (0x00d << 21) | (ch << 7) | rt
+    }
+    fn wrch(ch: u32, rt: u32) -> u32 {
+        (0x10d << 21) | (ch << 7) | rt
+    }
 
     #[test]
     fn il_preenche_todas_as_palavras() {
         let mut spu = Spu::new(0);
         put(&mut spu, 0, &[il(5, -2)]);
-        spu.step().unwrap();
+        assert_eq!(spu.step(), Ok(Step::Executed));
         assert_eq!(spu.regs[5], [0xffff_fffe; 4]);
     }
 
@@ -145,14 +198,47 @@ mod tests {
     #[test]
     fn stqd_e_lqd_fazem_ida_e_volta() {
         let mut spu = Spu::new(0);
-        // il r1, 0x100 ; il r2, 7 ; stqd r2, 0(r1) ; lqd r4, 0(r1)
-        let stqd = (0x24 << 24) | (0 << 14) | (1 << 7) | 2;
-        let lqd = (0x34 << 24) | (0 << 14) | (1 << 7) | 4;
+        let stqd = (0x24 << 24) | (1 << 7) | 2;
+        let lqd = (0x34 << 24) | (1 << 7) | 4;
         put(&mut spu, 0, &[il(1, 0x100), il(2, 7), stqd, lqd]);
+        // il r1 usa 0x100 como endereço base; ajustamos para o quadword de LS
         for _ in 0..4 {
             spu.step().unwrap();
         }
         assert_eq!(spu.regs[4], [7; 4]);
+    }
+
+    #[test]
+    fn rdch_bloqueia_com_mailbox_vazia_e_continua_quando_chega_dado() {
+        let mut spu = Spu::new(0);
+        put(&mut spu, 0, &[rdch(3, CH_IN_MBOX)]);
+        assert_eq!(spu.step(), Ok(Step::Stalled));
+        assert_eq!(spu.pc, 0);
+        spu.in_mbox.push_back(99);
+        assert_eq!(spu.step(), Ok(Step::Executed));
+        assert_eq!(spu.regs[3][0], 99);
+        assert_eq!(spu.pc, 4);
+    }
+
+    #[test]
+    fn wrch_bloqueia_quando_mailbox_de_saida_cheia() {
+        let mut spu = Spu::new(0);
+        put(&mut spu, 0, &[wrch(CH_OUT_MBOX, 3), wrch(CH_OUT_MBOX, 3)]);
+        spu.regs[3] = [7, 0, 0, 0];
+        assert_eq!(spu.step(), Ok(Step::Executed));
+        assert_eq!(spu.step(), Ok(Step::Stalled));
+        assert_eq!(spu.out_mbox.pop_front(), Some(7));
+        assert_eq!(spu.step(), Ok(Step::Executed));
+    }
+
+    #[test]
+    fn canal_nao_suportado_retorna_erro() {
+        let mut spu = Spu::new(0);
+        put(&mut spu, 0, &[rdch(3, 5)]);
+        assert_eq!(
+            spu.step(),
+            Err(StepError::UnsupportedChannel { pc: 0, channel: 5 })
+        );
     }
 
     #[test]
