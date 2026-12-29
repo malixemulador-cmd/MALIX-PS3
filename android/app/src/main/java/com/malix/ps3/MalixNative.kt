@@ -10,6 +10,12 @@ package com.malix.ps3
  */
 object MalixNative {
     const val OK = 0
+    const val NULL_POINTER = -1
+    const val LOAD_ERROR = -2
+    const val PPU_ERROR = -3
+    const val SPU_ERROR = -4
+    const val GPU_FIFO_ERROR = -5
+    const val PANIC = -6
 
     init {
         System.loadLibrary("malix_jni")

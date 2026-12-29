@@ -1,17 +1,27 @@
 package com.malix.ps3
 
+import android.net.Uri
 import android.os.Bundle
-import android.app.Activity
 import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 
-/** Tela mínima para criar a máquina, executar rodadas e ver os contadores. */
-class MainActivity : Activity() {
+/**
+ * Tela mínima: escolher um ELF64 PPC64, criar a máquina, executar rodadas e ver os contadores.
+ */
+class MainActivity : ComponentActivity() {
 
     private var handle: Long = 0L
+    private var arquivoCarregado: String? = null
     private lateinit var status: TextView
+
+    /** Abre o seletor do sistema e recebe o endereço do arquivo escolhido. */
+    private val escolherArquivo = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) carregar(uri)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -19,37 +29,78 @@ class MainActivity : Activity() {
         status = TextView(this).apply {
             textSize = 16f
             gravity = Gravity.START
-            text = "Máquina não criada."
+            text = "Nenhum arquivo carregado."
         }
 
-        val criar = Button(this).apply {
-            text = "Criar máquina"
-            setOnClickListener {
-                if (handle != 0L) MalixNative.destroy(handle)
-                handle = MalixNative.create(1280, 720, 8L * 1024 * 1024)
-                status.text = if (handle == 0L) "Falha ao criar a máquina." else "Máquina criada."
-            }
+        val escolher = Button(this).apply {
+            text = "Escolher arquivo ELF"
+            setOnClickListener { escolherArquivo.launch(arrayOf("*/*")) }
         }
 
         val executar = Button(this).apply {
             text = "Executar 1000 rodadas"
             setOnClickListener {
                 if (handle == 0L) {
-                    status.text = "Crie a máquina primeiro."
+                    status.text = "Carregue um arquivo primeiro."
                     return@setOnClickListener
                 }
                 val code = MalixNative.run(handle, 1000L)
-                status.text = if (code == MalixNative.OK) resumo() else "Erro na execução: código $code"
+                status.text = if (code == MalixNative.OK) {
+                    "Arquivo: $arquivoCarregado\n" + resumo()
+                } else {
+                    "Erro na execução: ${descreverErro(code)}"
+                }
             }
         }
 
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 48, 48, 48)
-            addView(criar)
+            addView(escolher)
             addView(executar)
             addView(status)
         })
+    }
+
+    /** Lê o arquivo escolhido, cria uma máquina nova e carrega o ELF nela. */
+    private fun carregar(uri: Uri) {
+        val bytes = try {
+            contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        } catch (e: Exception) {
+            null
+        }
+        if (bytes == null) {
+            status.text = "Não foi possível ler o arquivo."
+            return
+        }
+
+        if (handle != 0L) MalixNative.destroy(handle)
+        handle = MalixNative.create(1280, 720, 256L * 1024 * 1024)
+        if (handle == 0L) {
+            status.text = "Falha ao criar a máquina."
+            return
+        }
+
+        val code = MalixNative.loadElf(handle, bytes)
+        if (code != MalixNative.OK) {
+            MalixNative.destroy(handle)
+            handle = 0L
+            status.text = "ELF inválido ou incompatível: ${descreverErro(code)}"
+            return
+        }
+
+        arquivoCarregado = uri.lastPathSegment ?: "arquivo"
+        status.text = "Carregado: $arquivoCarregado (${bytes.size} bytes)."
+    }
+
+    private fun descreverErro(code: Int): String = when (code) {
+        MalixNative.NULL_POINTER -> "ponteiro nulo"
+        MalixNative.LOAD_ERROR -> "erro ao carregar o ELF"
+        MalixNative.PPU_ERROR -> "instrução não suportada pela PPU"
+        MalixNative.SPU_ERROR -> "instrução não suportada pelo SPU"
+        MalixNative.GPU_FIFO_ERROR -> "comando inválido para a GPU"
+        MalixNative.PANIC -> "erro interno"
+        else -> "código $code"
     }
 
     private fun resumo(): String = buildString {

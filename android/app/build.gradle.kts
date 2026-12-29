@@ -37,4 +37,6 @@ android {
 
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
+    // ComponentActivity e a API de seleção de arquivos (Activity Result).
+    implementation("androidx.activity:activity-ktx:1.9.2")
 }
