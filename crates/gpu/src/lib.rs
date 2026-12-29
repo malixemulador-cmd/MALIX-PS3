@@ -195,6 +195,11 @@ impl Gpu {
         }
     }
 
+    /// Dimensões do quadro, em pixels: (largura, altura).
+    pub fn size(&self) -> (usize, usize) {
+        (self.width, self.height)
+    }
+
     /// Último quadro apresentado.
     pub fn front(&self) -> &[u32] {
         &self.front.pixels

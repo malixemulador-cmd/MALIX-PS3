@@ -9,6 +9,10 @@ package com.malix.ps3
  * -5 erro da FIFO da GPU, -6 pânico interno.
  */
 object MalixNative {
+    /** Tamanho do quadro da GPU, em pixels. */
+    const val WIDTH = 1280
+    const val HEIGHT = 720
+
     const val OK = 0
     const val NULL_POINTER = -1
     const val LOAD_ERROR = -2
@@ -16,6 +20,7 @@ object MalixNative {
     const val SPU_ERROR = -4
     const val GPU_FIFO_ERROR = -5
     const val PANIC = -6
+    const val BUFFER_TOO_SMALL = -7
 
     init {
         System.loadLibrary("malix_jni")
@@ -32,6 +37,9 @@ object MalixNative {
 
     /** Executa rodadas do agendador. */
     external fun run(handle: Long, rounds: Long): Int
+
+    /** Copia o último quadro (ARGB) para [out]. Devolve os pixels copiados ou um código negativo. */
+    external fun frame(handle: Long, out: IntArray): Int
 
     /** Lê um contador pelo índice. Veja jni_bridge.c para a lista. */
     external fun stat(handle: Long, index: Int): Long

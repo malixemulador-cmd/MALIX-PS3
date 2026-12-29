@@ -19,6 +19,7 @@ pub const MALIX_PPU_ERROR: i32 = -3;
 pub const MALIX_SPU_ERROR: i32 = -4;
 pub const MALIX_GPU_FIFO_ERROR: i32 = -5;
 pub const MALIX_PANIC: i32 = -6;
+pub const MALIX_BUFFER_TOO_SMALL: i32 = -7;
 
 /// Contadores copiados para o lado Android. Layout fixo (`repr(C)`).
 #[repr(C)]
@@ -142,6 +143,28 @@ pub unsafe extern "C" fn malix_machine_stats(m: *const Machine, out: *mut MalixS
     outcome.unwrap_or(MALIX_PANIC)
 }
 
+/// Copia o último quadro apresentado (ARGB 0xAARRGGBB, linha a linha) para `out`.
+/// Devolve quantos pixels foram copiados, ou um código negativo `MALIX_*` em caso de erro.
+///
+/// # Safety
+/// `m` deve ser uma máquina válida; `out` deve apontar para `cap` `u32` graváveis.
+#[no_mangle]
+pub unsafe extern "C" fn malix_machine_frame(m: *const Machine, out: *mut u32, cap: usize) -> i64 {
+    if m.is_null() || out.is_null() {
+        return MALIX_NULL_POINTER as i64;
+    }
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let machine = &*m;
+        let pixels = machine.gpu.front();
+        if cap < pixels.len() {
+            return MALIX_BUFFER_TOO_SMALL as i64;
+        }
+        std::slice::from_raw_parts_mut(out, pixels.len()).copy_from_slice(pixels);
+        pixels.len() as i64
+    }));
+    outcome.unwrap_or(MALIX_PANIC as i64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,6 +231,23 @@ mod tests {
             let m = malix_machine_new(2, 2, 64);
             let lixo = [0u8; 80];
             assert_eq!(malix_machine_load_elf(m, lixo.as_ptr(), lixo.len()), MALIX_LOAD_ERROR);
+            malix_machine_free(m);
+        }
+    }
+
+    #[test]
+    fn frame_copia_o_quadro_e_checa_o_tamanho_do_buffer() {
+        unsafe {
+            let m = malix_machine_new(4, 2, 64);
+            let mut buf = [0u32; 8];
+            assert_eq!(malix_machine_frame(m, buf.as_mut_ptr(), 8), 8);
+            assert_eq!(buf, [0u32; 8]);
+            let mut pequeno = [0u32; 4];
+            assert_eq!(
+                malix_machine_frame(m, pequeno.as_mut_ptr(), 4),
+                MALIX_BUFFER_TOO_SMALL as i64
+            );
+            assert_eq!(malix_machine_frame(std::ptr::null(), buf.as_mut_ptr(), 8), MALIX_NULL_POINTER as i64);
             malix_machine_free(m);
         }
     }

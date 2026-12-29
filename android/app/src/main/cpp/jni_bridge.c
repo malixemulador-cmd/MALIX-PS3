@@ -25,6 +25,7 @@ void malix_machine_free(void *m);
 int32_t malix_machine_load_elf(void *m, const uint8_t *data, size_t len);
 int32_t malix_machine_run(void *m, uint64_t rounds);
 int32_t malix_machine_stats(const void *m, MalixStats *out);
+int64_t malix_machine_frame(const void *m, uint32_t *out, size_t cap);
 
 #define JNI_FN(name) Java_com_malix_ps3_MalixNative_##name
 
@@ -60,6 +61,24 @@ JNIEXPORT jint JNICALL
 JNI_FN(run)(JNIEnv *env, jclass cls, jlong handle, jlong rounds) {
     (void)env; (void)cls;
     return (jint)malix_machine_run((void *)(intptr_t)handle, (uint64_t)rounds);
+}
+
+/* Copia o último quadro (ARGB) para o IntArray. Devolve os pixels copiados ou um código negativo. */
+JNIEXPORT jint JNICALL
+JNI_FN(frame)(JNIEnv *env, jclass cls, jlong handle, jintArray out) {
+    (void)cls;
+    if (out == NULL) {
+        return -1;
+    }
+    jsize cap = (*env)->GetArrayLength(env, out);
+    jint *buf = (*env)->GetIntArrayElements(env, out, NULL);
+    if (buf == NULL) {
+        return -6;
+    }
+    int64_t n = malix_machine_frame((const void *)(intptr_t)handle, (uint32_t *)buf, (size_t)cap);
+    /* Só copia de volta para o Java se a Rust realmente escreveu o quadro. */
+    (*env)->ReleaseIntArrayElements(env, out, buf, n > 0 ? 0 : JNI_ABORT);
+    return (jint)n;
 }
 
 /* Lê um contador pelo índice: 0 rodadas, 1 passos PPU, 2 passos SPU, 3 travamentos SPU,
