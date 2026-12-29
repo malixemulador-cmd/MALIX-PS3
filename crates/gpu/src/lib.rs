@@ -57,7 +57,9 @@ impl Gpu {
                 Command::SetClearColor(c) => self.clear_color = c,
                 Command::Clear => self.back.fill(self.clear_color),
                 Command::Present => {
-                    self.front.copy_from_slice(&self.back);
+                    // Troca de buffers: sem copiar o quadro. O novo alvo de desenho é o
+                    // buffer antigo da tela, que pode conter dados de quadros anteriores.
+                    std::mem::swap(&mut self.front, &mut self.back);
                     self.presented += 1;
                 }
             }
@@ -111,18 +113,18 @@ mod tests {
     }
 
     #[test]
-    fn present_sem_clear_mostra_o_quadro_anterior() {
+    fn present_sem_clear_mostra_o_buffer_nao_limpo() {
         let mut gpu = Gpu::new(2, 2);
         gpu.push(Command::SetClearColor(0xffff_ffff));
         gpu.push(Command::Clear);
         gpu.push(Command::Present);
         gpu.process();
-        // Novo quadro sem limpar: o framebuffer de trabalho mantém o conteúdo, mas
-        // a cor de limpeza mudou e nada foi desenhado.
+        // Sem Clear, o Present troca buffers: a tela passa a mostrar o buffer que nunca
+        // foi limpado (zeros), como em um double buffering real.
         gpu.push(Command::SetClearColor(0xff00_0000));
         gpu.push(Command::Present);
         gpu.process();
-        assert_eq!(gpu.pixel(0, 0), Some(0xffff_ffff));
+        assert_eq!(gpu.pixel(0, 0), Some(0));
         assert_eq!(gpu.presented_frames(), 2);
     }
 
