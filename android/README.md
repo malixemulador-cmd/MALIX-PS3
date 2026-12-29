@@ -4,7 +4,13 @@ Interface em Kotlin. O núcleo é a biblioteca Rust `malix-android-bridge`, cham
 
 **Estado:** fontes escritos, ainda não compilados. O build exige o NDK e o target Android.
 
-## Build
+## Build pelo GitHub Actions (recomendado)
+
+O workflow `.github/workflows/android.yml` roda a cada push na `main` e gera o APK de depuração. Para baixá-lo: aba **Actions** do repositório, execução mais recente, seção **Artifacts**, arquivo `malix-ps3-debug`.
+
+O APK tem `arm64-v8a` (com o núcleo) e `armeabi-v7a` (só telas). O mesmo arquivo instala em celulares de 32 e 64 bits.
+
+## Build local
 
 1. Instale o target e o `cargo-ndk`:
 

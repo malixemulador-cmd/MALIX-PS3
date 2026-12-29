@@ -1,0 +1,61 @@
+name: APK Android
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  apk:
+    name: Gerar APK de depuração
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Baixar o repositório
+        uses: actions/checkout@v4
+
+      - name: Instalar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Instalar Rust com o target Android
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache do Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Instalar cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Testes do workspace (sanidade antes do APK)
+        run: cargo test --workspace
+
+      - name: Compilar o núcleo Rust para arm64 dentro de jniLibs
+        # O runner do ubuntu-latest já traz o NDK; ANDROID_NDK_HOME aponta para ele.
+        run: |
+          cargo ndk -t arm64-v8a \
+            -o android/app/src/main/jniLibs \
+            build --release -p malix-android-bridge
+          ls -l android/app/src/main/jniLibs/arm64-v8a/
+
+      - name: Configurar Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Gerar o APK de depuração
+        working-directory: android
+        run: gradle assembleDebug --no-daemon
+
+      - name: Enviar o APK como artefato
+        uses: actions/upload-artifact@v4
+        with:
+          name: malix-ps3-debug
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
