@@ -4,9 +4,10 @@
 //! O mapeamento para os métodos reais do RSX fica como trabalho futuro, e o backend de
 //! renderização (Vulkan, por exemplo) substituirá a rasterização em software.
 //!
-//! Cada buffer guarda se está uniforme (toda a área com uma só cor). Um `Clear` com a
-//! mesma cor de um buffer já uniforme é ignorado. Qualquer futura operação de desenho
-//! deve invalidar esse estado.
+//! Cada buffer guarda uma cor de fundo `bg` e uma região suja `dirty`. Invariante: todo
+//! pixel fora de `dirty` tem a cor `bg`. Um `Clear` só precisa preencher a região suja
+//! quando a cor coincide com `bg`, e um retângulo que cobre o quadro inteiro zera a região
+//! suja. Qualquer futura operação de desenho deve atualizar `dirty`.
 
 use std::collections::VecDeque;
 
@@ -27,15 +28,37 @@ pub enum Command {
     FillRect { x: u32, y: u32, w: u32, h: u32, color: u32 },
 }
 
+/// Retângulo meio-aberto: [x0, x1) × [y0, y1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Rect {
+    x0: usize,
+    y0: usize,
+    x1: usize,
+    y1: usize,
+}
+
+impl Rect {
+    fn union(self, other: Rect) -> Rect {
+        Rect {
+            x0: self.x0.min(other.x0),
+            y0: self.y0.min(other.y0),
+            x1: self.x1.max(other.x1),
+            y1: self.y1.max(other.y1),
+        }
+    }
+}
+
 struct Buffer {
     pixels: Vec<u32>,
-    /// `Some(cor)` quando todos os pixels já têm essa cor.
-    uniform: Option<u32>,
+    /// Cor de todos os pixels fora de `dirty`.
+    bg: u32,
+    /// Região que pode diferir de `bg`. `None` quando o buffer é uniforme em `bg`.
+    dirty: Option<Rect>,
 }
 
 impl Buffer {
     fn new(len: usize, color: u32) -> Self {
-        Self { pixels: vec![color; len], uniform: Some(color) }
+        Self { pixels: vec![color; len], bg: color, dirty: None }
     }
 }
 
@@ -77,13 +100,7 @@ impl Gpu {
         while let Some(cmd) = self.fifo.pop_front() {
             match cmd {
                 Command::SetClearColor(c) => self.clear_color = c,
-                Command::Clear => {
-                    if self.back.uniform != Some(self.clear_color) {
-                        self.back.pixels.fill(self.clear_color);
-                        self.back.uniform = Some(self.clear_color);
-                        self.fills += 1;
-                    }
-                }
+                Command::Clear => self.clear_back(),
                 Command::Present => {
                     std::mem::swap(&mut self.front, &mut self.back);
                     self.presented += 1;
@@ -97,22 +114,52 @@ impl Gpu {
         n
     }
 
+    fn clear_back(&mut self) {
+        let c = self.clear_color;
+        match (self.back.bg == c, self.back.dirty) {
+            // Já é c em toda a área: nada a fazer.
+            (true, None) => {}
+            // Fundo igual: basta limpar a região suja.
+            (true, Some(r)) => {
+                self.fill_region(r, c);
+                self.back.dirty = None;
+                self.fills += 1;
+            }
+            // Fundo diferente: é preciso preencher o quadro inteiro.
+            (false, _) => {
+                self.back.pixels.fill(c);
+                self.back.bg = c;
+                self.back.dirty = None;
+                self.fills += 1;
+            }
+        }
+    }
+
+    fn fill_region(&mut self, r: Rect, color: u32) {
+        for row in r.y0..r.y1 {
+            let start = row * self.width + r.x0;
+            self.back.pixels[start..start + (r.x1 - r.x0)].fill(color);
+        }
+    }
+
     fn fill_rect(&mut self, x: usize, y: usize, w: usize, h: usize, color: u32) {
         let x1 = (x + w).min(self.width);
         let y1 = (y + h).min(self.height);
         if x >= self.width || y >= self.height || x1 <= x || y1 <= y {
             return;
         }
+        let r = Rect { x0: x, y0: y, x1, y1 };
         if x == 0 && y == 0 && x1 == self.width && y1 == self.height {
             self.back.pixels.fill(color);
-            self.back.uniform = Some(color);
+            self.back.bg = color;
+            self.back.dirty = None;
             return;
         }
-        for row in y..y1 {
-            let start = row * self.width + x;
-            self.back.pixels[start..start + (x1 - x)].fill(color);
-        }
-        self.back.uniform = None;
+        self.fill_region(r, color);
+        self.back.dirty = Some(match self.back.dirty {
+            Some(d) => d.union(r),
+            None => r,
+        });
     }
 
     /// Último quadro apresentado.
@@ -132,7 +179,7 @@ impl Gpu {
         self.presented
     }
 
-    /// Quantas vezes um `Clear` precisou preencher o buffer de fato.
+    /// Quantas vezes um `Clear` precisou preencher pixels de fato.
     pub fn fills(&self) -> u64 {
         self.fills
     }
@@ -192,6 +239,24 @@ mod tests {
         gpu.process();
         assert_eq!(gpu.fills(), 2);
         assert_eq!(gpu.presented_frames(), 2);
+    }
+
+    #[test]
+    fn clear_so_limpa_regiao_suja_quando_fundo_coincide() {
+        let mut gpu = Gpu::new(4, 2);
+        gpu.push(Command::SetClearColor(0xff00_00aa));
+        gpu.push(Command::Clear); // preenche o buffer A inteiro
+        gpu.push(Command::FillRect { x: 0, y: 0, w: 1, h: 1, color: 0xff00_ff00 });
+        gpu.push(Command::Present); // A (sujo em 1 pixel) vai para a tela
+        gpu.push(Command::Clear); // B tem fundo 0: preenche tudo
+        gpu.push(Command::Present); // A volta ao back com fundo c e região suja
+        gpu.push(Command::Clear); // fundo c: limpa só a região suja
+        gpu.process();
+        assert_eq!(gpu.fills(), 3);
+        // Após o último Clear, o buffer de desenho está limpo, e o Present mostra isso.
+        gpu.push(Command::Present);
+        gpu.process();
+        assert_eq!(gpu.pixel(0, 0), Some(0xff00_00aa));
     }
 
     #[test]
