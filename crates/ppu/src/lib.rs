@@ -22,6 +22,11 @@ impl FlatMemory {
         Self { bytes: vec![0; size] }
     }
 
+    /// Tamanho da RAM em bytes.
+    pub fn bytes_len(&self) -> usize {
+        self.bytes.len()
+    }
+
     fn slice<const N: usize>(&self, addr: u64) -> [u8; N] {
         let a = addr as usize;
         self.bytes[a..a + N].try_into().unwrap()

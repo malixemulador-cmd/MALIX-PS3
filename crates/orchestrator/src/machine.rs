@@ -1,25 +1,107 @@
 //! Agendamento em rodadas: PPU, SPU e GPU avançam juntos, com o orquestrador
 //! encaminhando comandos e sinais pelo barramento.
+//!
+//! A PPU fala com a GPU por uma janela de memória (`GPU_FIFO_ADDR`). Escritas nela não
+//! chegam à RAM: são decodificadas em comandos da GPU, no protocolo abaixo:
+//!   1 seguido de uma palavra de cor  => SetClearColor
+//!   2                                 => Clear
+//!   3                                 => Present
 
-use malix_gpu::Gpu;
-use malix_ppu::{FlatMemory, Ppu, StepError as PpuStepError};
-use malix_spu::{Spu, StepError as SpuStepError, Step};
+use std::collections::VecDeque;
+
+use malix_gpu::{Command, Gpu};
+use malix_ppu::{FlatMemory, Memory, Ppu, StepError as PpuStepError};
+use malix_spu::{Spu, StepError as SpuStepError};
 
 use crate::bus::{CoreEndpoint, CoreId};
 use crate::gpu_port::GpuPort;
 use crate::spu_port::SpuPort;
 use crate::Orchestrator;
 
+/// Endereço da janela de comandos da GPU, fora da RAM.
+pub const GPU_FIFO_ADDR: u64 = 0x7000_0000;
+
+/// nop do SPU (op11 = 0x201).
+const SPU_NOP: u32 = 0x4020_0000;
+
+const FIFO_SET_CLEAR_COLOR: u32 = 1;
+const FIFO_CLEAR: u32 = 2;
+const FIFO_PRESENT: u32 = 3;
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum MachineError {
     Ppu(PpuStepError),
     Spu(SpuStepError),
+    /// Palavra desconhecida escrita na janela de comandos da GPU.
+    GpuFifo(u32),
+}
+
+/// Memória da PPU: RAM plana mais a janela de comandos da GPU.
+pub struct PpuMemory {
+    ram: FlatMemory,
+    gpu_out: VecDeque<Command>,
+    awaiting_color: bool,
+    fault: Option<u32>,
+}
+
+impl PpuMemory {
+    pub fn new(size: usize) -> Self {
+        Self {
+            ram: FlatMemory::new(size),
+            gpu_out: VecDeque::new(),
+            awaiting_color: false,
+            fault: None,
+        }
+    }
+
+    fn fifo_write(&mut self, value: u32) {
+        if self.awaiting_color {
+            self.awaiting_color = false;
+            self.gpu_out.push_back(Command::SetClearColor(value));
+            return;
+        }
+        match value {
+            FIFO_SET_CLEAR_COLOR => self.awaiting_color = true,
+            FIFO_CLEAR => self.gpu_out.push_back(Command::Clear),
+            FIFO_PRESENT => self.gpu_out.push_back(Command::Present),
+            other => self.fault = Some(other),
+        }
+    }
+}
+
+impl Memory for PpuMemory {
+    fn read_u8(&self, addr: u64) -> u8 {
+        if addr == GPU_FIFO_ADDR { 0 } else { self.ram.read_u8(addr) }
+    }
+    fn read_u16(&self, addr: u64) -> u16 {
+        if addr == GPU_FIFO_ADDR { 0 } else { self.ram.read_u16(addr) }
+    }
+    fn read_u32(&self, addr: u64) -> u32 {
+        if addr == GPU_FIFO_ADDR { 0 } else { self.ram.read_u32(addr) }
+    }
+    fn write_u8(&mut self, addr: u64, value: u8) {
+        if addr != GPU_FIFO_ADDR {
+            self.ram.write_u8(addr, value);
+        }
+    }
+    fn write_u16(&mut self, addr: u64, value: u16) {
+        if addr != GPU_FIFO_ADDR {
+            self.ram.write_u16(addr, value);
+        }
+    }
+    fn write_u32(&mut self, addr: u64, value: u32) {
+        if addr == GPU_FIFO_ADDR {
+            self.fifo_write(value);
+        } else {
+            self.ram.write_u32(addr, value);
+        }
+    }
 }
 
 pub struct Machine {
     pub orch: Orchestrator,
     pub ppu: Ppu,
-    pub ppu_mem: FlatMemory,
+    pub ppu_mem: PpuMemory,
     pub spu: Spu,
     spu_port: SpuPort,
     spu_ep: CoreEndpoint,
@@ -28,16 +110,21 @@ pub struct Machine {
 }
 
 impl Machine {
-    /// Cria a máquina com PPU em `entry`, memória de `mem_size` bytes, um SPU e uma GPU.
+    /// Cria a máquina com PPU em `entry`, RAM de `mem_size` bytes, um SPU e uma GPU.
     pub fn new(entry: u64, mem_size: usize, gpu: Gpu) -> Self {
         let mut orch = Orchestrator::new();
         let spu_ep = orch.register(CoreId::Spu(0));
         let gpu_ep = orch.register(CoreId::Gpu);
+        // LS começa preenchida com nop: um SPU sem programa fica ocioso, sem erro.
+        let mut spu = Spu::new(0);
+        for word in spu.ls.chunks_exact_mut(4) {
+            word.copy_from_slice(&SPU_NOP.to_be_bytes());
+        }
         Self {
             orch,
             ppu: Ppu::new(entry),
-            ppu_mem: FlatMemory::new(mem_size),
-            spu: Spu::new(0),
+            ppu_mem: PpuMemory::new(mem_size),
+            spu,
             spu_port: SpuPort::new(),
             spu_ep,
             gpu,
@@ -51,9 +138,14 @@ impl Machine {
         GpuPort::tick(&mut self.gpu, &self.gpu_ep);
 
         self.ppu.step(&mut self.ppu_mem).map_err(MachineError::Ppu)?;
-        match self.spu.step().map_err(MachineError::Spu)? {
-            Step::Executed | Step::Stalled => {}
+        if let Some(word) = self.ppu_mem.fault.take() {
+            return Err(MachineError::GpuFifo(word));
         }
+        for cmd in self.ppu_mem.gpu_out.drain(..) {
+            self.gpu.push(cmd);
+        }
+
+        self.spu.step().map_err(MachineError::Spu)?;
 
         self.spu_port.tick(&mut self.spu, &self.spu_ep);
         GpuPort::tick(&mut self.gpu, &self.gpu_ep);
@@ -73,8 +165,6 @@ impl Machine {
 mod tests {
     use super::*;
     use crate::bus::Message;
-    use malix_gpu::Command;
-    use malix_ppu::Memory;
 
     const ORI_NOP: u32 = 0x6000_0000; // ori r0, r0, 0
 
@@ -84,19 +174,32 @@ mod tests {
     fn wrch(ch: u32, rt: u32) -> u32 {
         (0x10d << 21) | (ch << 7) | rt
     }
+    fn addi(rd: u32, ra: u32, simm: i16) -> u32 {
+        (14 << 26) | (rd << 21) | (ra << 16) | (simm as u16 as u32)
+    }
+    fn addis(rd: u32, ra: u32, simm: u16) -> u32 {
+        (15 << 26) | (rd << 21) | (ra << 16) | simm as u32
+    }
+    /// stw rS, d(rA)
+    fn stw(rs: u32, ra: u32, d: i16) -> u32 {
+        (36 << 26) | (rs << 21) | (ra << 16) | (d as u16 as u32)
+    }
+
+    fn fill_ppu(m: &mut Machine, program: &[u32]) {
+        for i in 0..(m.ppu_mem.ram.bytes_len() / 4) {
+            let w = program.get(i).copied().unwrap_or(ORI_NOP);
+            m.ppu_mem.write_u32(4 * i as u64, w);
+        }
+    }
 
     #[test]
     fn rodadas_levam_comandos_a_gpu_e_valores_ao_spu() {
         let mut m = Machine::new(0, 4096, Gpu::new(4, 2));
-        for i in 0..64u64 {
-            m.ppu_mem.write_u32(4 * i, ORI_NOP);
-        }
+        fill_ppu(&mut m, &[]);
         // SPU: lê a mailbox de entrada e devolve o valor pela de saída.
-        // Depois do programa, o restante da LS é preenchido com nop (0x40200000).
-        let nop: u32 = 0x4020_0000;
         let prog = [rdch(3, malix_spu::CH_IN_MBOX), wrch(malix_spu::CH_OUT_MBOX, 3)];
         for i in 0..16 {
-            let w = prog.get(i).copied().unwrap_or(nop);
+            let w = prog.get(i).copied().unwrap_or(SPU_NOP);
             m.spu.ls[4 * i..4 * i + 4].copy_from_slice(&w.to_be_bytes());
         }
 
@@ -114,6 +217,37 @@ mod tests {
         assert_eq!(spu_signal, Message::FromCore { core: CoreId::Spu(0), value: 42 });
         let gpu_signal = m.orch.handle(CoreId::Gpu).unwrap().signals.try_recv().unwrap();
         assert!(matches!(gpu_signal, Message::Heartbeat { core: CoreId::Gpu, .. }));
+    }
+
+    #[test]
+    fn ppu_desenha_pela_janela_da_gpu() {
+        let mut m = Machine::new(0, 4096, Gpu::new(4, 2));
+        // r3 = GPU_FIFO_ADDR; cada stw envia uma palavra à fila.
+        let program = [
+            addis(3, 0, (GPU_FIFO_ADDR >> 16) as u16),
+            addi(4, 0, FIFO_SET_CLEAR_COLOR as i16),
+            stw(4, 3, 0),
+            addi(5, 0, 0x7fff),
+            stw(5, 3, 0),
+            addi(4, 0, FIFO_CLEAR as i16),
+            stw(4, 3, 0),
+            addi(4, 0, FIFO_PRESENT as i16),
+            stw(4, 3, 0),
+        ];
+        fill_ppu(&mut m, &program);
+
+        m.run(program.len() + 2).unwrap();
+
+        assert_eq!(m.gpu.pixel(0, 0), Some(0x0000_7fff));
+        assert_eq!(m.gpu.presented_frames(), 1);
+    }
+
+    #[test]
+    fn palavra_desconhecida_na_janela_da_gpu_e_erro() {
+        let mut m = Machine::new(0, 4096, Gpu::new(2, 2));
+        let program = [addis(3, 0, (GPU_FIFO_ADDR >> 16) as u16), addi(4, 0, 99), stw(4, 3, 0)];
+        fill_ppu(&mut m, &program);
+        assert_eq!(m.run(3), Err(MachineError::GpuFifo(99)));
     }
 
     #[test]
