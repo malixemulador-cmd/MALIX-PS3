@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/orchestrator",
+    "crates/ppu",
+    "crates/spu",
+    "crates/gpu",
+    "crates/android-bridge",
+]
+
+[workspace.package]
+edition = "2021"
+version = "0.1.0"
+publish = false
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"

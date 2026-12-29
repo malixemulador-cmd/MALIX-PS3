@@ -1,0 +1,10 @@
+[package]
+name = "malix-orchestrator"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+malix-ppu = { path = "../ppu" }
+malix-spu = { path = "../spu" }
+malix-gpu = { path = "../gpu" }
