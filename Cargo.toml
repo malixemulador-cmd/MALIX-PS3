@@ -6,6 +6,7 @@ members = [
     "crates/spu",
     "crates/gpu",
     "crates/android-bridge",
+    "crates/loader",
 ]
 
 [workspace.package]

@@ -11,6 +11,13 @@ name = "malix-gpu"
 version = "0.1.0"
 
 [[package]]
+name = "malix-loader"
+version = "0.1.0"
+dependencies = [
+ "malix-ppu",
+]
+
+[[package]]
 name = "malix-orchestrator"
 version = "0.1.0"
 
