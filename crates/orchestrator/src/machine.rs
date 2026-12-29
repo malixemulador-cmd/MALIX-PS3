@@ -8,10 +8,11 @@
 //!   3                                 => Present
 
 use std::collections::VecDeque;
+use std::time::Instant;
 
 use malix_gpu::{Command, Gpu};
 use malix_ppu::{FlatMemory, Memory, Ppu, StepError as PpuStepError};
-use malix_spu::{Spu, StepError as SpuStepError};
+use malix_spu::{Spu, StepError as SpuStepError, Step};
 
 use crate::bus::{CoreEndpoint, CoreId};
 use crate::gpu_port::GpuPort;
@@ -98,7 +99,21 @@ impl Memory for PpuMemory {
     }
 }
 
+/// Contadores acumulados do agendador. Tempos são em nanossegundos de parede.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Stats {
+    pub rounds: u64,
+    pub ppu_steps: u64,
+    pub spu_steps: u64,
+    pub spu_stalls: u64,
+    pub gpu_commands: u64,
+    pub ppu_nanos: u64,
+    pub spu_nanos: u64,
+    pub gpu_nanos: u64,
+}
+
 pub struct Machine {
+    stats: Stats,
     pub orch: Orchestrator,
     pub ppu: Ppu,
     pub ppu_mem: PpuMemory,
@@ -121,6 +136,7 @@ impl Machine {
             word.copy_from_slice(&SPU_NOP.to_be_bytes());
         }
         Self {
+            stats: Stats::default(),
             orch,
             ppu: Ppu::new(entry),
             ppu_mem: PpuMemory::new(mem_size),
@@ -132,12 +148,24 @@ impl Machine {
         }
     }
 
+    /// Contadores acumulados até agora.
+    pub fn stats(&self) -> Stats {
+        self.stats
+    }
+
     /// Uma rodada: entrega comandos, executa um passo de cada núcleo e processa a GPU.
     pub fn round(&mut self) -> Result<(), MachineError> {
-        self.spu_port.tick(&mut self.spu, &self.spu_ep);
-        GpuPort::tick(&mut self.gpu, &self.gpu_ep);
+        self.stats.rounds += 1;
 
+        let t = Instant::now();
+        self.spu_port.tick(&mut self.spu, &self.spu_ep);
+        self.stats.gpu_commands += GpuPort::tick(&mut self.gpu, &self.gpu_ep) as u64;
+        self.stats.gpu_nanos += t.elapsed().as_nanos() as u64;
+
+        let t = Instant::now();
         self.ppu.step(&mut self.ppu_mem).map_err(MachineError::Ppu)?;
+        self.stats.ppu_steps += 1;
+        self.stats.ppu_nanos += t.elapsed().as_nanos() as u64;
         if let Some(word) = self.ppu_mem.fault.take() {
             return Err(MachineError::GpuFifo(word));
         }
@@ -145,10 +173,17 @@ impl Machine {
             self.gpu.push(cmd);
         }
 
-        self.spu.step().map_err(MachineError::Spu)?;
-
+        let t = Instant::now();
+        match self.spu.step().map_err(MachineError::Spu)? {
+            Step::Executed => self.stats.spu_steps += 1,
+            Step::Stalled => self.stats.spu_stalls += 1,
+        }
         self.spu_port.tick(&mut self.spu, &self.spu_ep);
-        GpuPort::tick(&mut self.gpu, &self.gpu_ep);
+        self.stats.spu_nanos += t.elapsed().as_nanos() as u64;
+
+        let t = Instant::now();
+        self.stats.gpu_commands += GpuPort::tick(&mut self.gpu, &self.gpu_ep) as u64;
+        self.stats.gpu_nanos += t.elapsed().as_nanos() as u64;
         Ok(())
     }
 
@@ -248,6 +283,35 @@ mod tests {
         let program = [addis(3, 0, (GPU_FIFO_ADDR >> 16) as u16), addi(4, 0, 99), stw(4, 3, 0)];
         fill_ppu(&mut m, &program);
         assert_eq!(m.run(3), Err(MachineError::GpuFifo(99)));
+    }
+
+    #[test]
+    fn contadores_registram_rodadas_e_travamentos_do_spu() {
+        let mut m = Machine::new(0, 4096, Gpu::new(2, 2));
+        fill_ppu(&mut m, &[]);
+        // Sem mail, o SPU trava em rdch a cada rodada.
+        m.spu.ls[0..4].copy_from_slice(&rdch(3, malix_spu::CH_IN_MBOX).to_be_bytes());
+        m.run(5).unwrap();
+        let st = m.stats();
+        assert_eq!(st.rounds, 5);
+        assert_eq!(st.ppu_steps, 5);
+        assert_eq!(st.spu_stalls, 5);
+        assert_eq!(st.spu_steps, 0);
+    }
+
+    #[test]
+    fn contadores_contam_comandos_da_gpu() {
+        let mut m = Machine::new(0, 4096, Gpu::new(4, 2));
+        let program = [
+            addis(3, 0, (GPU_FIFO_ADDR >> 16) as u16),
+            addi(4, 0, FIFO_CLEAR as i16),
+            stw(4, 3, 0),
+            addi(4, 0, FIFO_PRESENT as i16),
+            stw(4, 3, 0),
+        ];
+        fill_ppu(&mut m, &program);
+        m.run(program.len() + 2).unwrap();
+        assert_eq!(m.stats().gpu_commands, 2);
     }
 
     #[test]
