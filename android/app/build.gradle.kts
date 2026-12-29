@@ -14,9 +14,10 @@ android {
         versionCode = 1
         versionName = "0.1.0"
 
-        // O núcleo em Rust só é compilado para 64 bits ARM.
+        // arm64-v8a leva o núcleo em Rust. armeabi-v7a (32 bits) só recebe as telas:
+        // o app abre, mas o núcleo fica indisponível nesses aparelhos.
         ndk {
-            abiFilters += listOf("arm64-v8a")
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
     }
 

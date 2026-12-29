@@ -26,6 +26,7 @@ int32_t malix_machine_load_elf(void *m, const uint8_t *data, size_t len);
 int32_t malix_machine_run(void *m, uint64_t rounds);
 int32_t malix_machine_stats(const void *m, MalixStats *out);
 int64_t malix_machine_frame(const void *m, uint32_t *out, size_t cap);
+int32_t malix_machine_set_pad(void *m, uint32_t buttons, uint32_t sticks);
 
 #define JNI_FN(name) Java_com_malix_ps3_MalixNative_##name
 
@@ -61,6 +62,12 @@ JNIEXPORT jint JNICALL
 JNI_FN(run)(JNIEnv *env, jclass cls, jlong handle, jlong rounds) {
     (void)env; (void)cls;
     return (jint)malix_machine_run((void *)(intptr_t)handle, (uint64_t)rounds);
+}
+
+JNIEXPORT jint JNICALL
+JNI_FN(setPad)(JNIEnv *env, jclass cls, jlong handle, jint buttons, jint sticks) {
+    (void)env; (void)cls;
+    return (jint)malix_machine_set_pad((void *)(intptr_t)handle, (uint32_t)buttons, (uint32_t)sticks);
 }
 
 /* Copia o último quadro (ARGB) para o IntArray. Devolve os pixels copiados ou um código negativo. */

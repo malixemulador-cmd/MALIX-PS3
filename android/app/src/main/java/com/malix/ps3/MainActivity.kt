@@ -34,12 +34,22 @@ class MainActivity : ComponentActivity() {
 
         val escolher = Button(this).apply {
             text = "Escolher arquivo ELF"
-            setOnClickListener { escolherArquivo.launch(arrayOf("*/*")) }
+            setOnClickListener {
+                if (!MalixNative.disponivel) {
+                    status.text = "Núcleo indisponível neste aparelho (requer 64 bits)."
+                    return@setOnClickListener
+                }
+                escolherArquivo.launch(arrayOf("*/*"))
+            }
         }
 
         val executar = Button(this).apply {
             text = "Executar 1000 rodadas"
             setOnClickListener {
+                if (!MalixNative.disponivel) {
+                    status.text = "Núcleo indisponível neste aparelho (requer 64 bits)."
+                    return@setOnClickListener
+                }
                 if (handle == 0L) {
                     status.text = "Carregue um arquivo primeiro."
                     return@setOnClickListener
@@ -99,6 +109,7 @@ class MainActivity : ComponentActivity() {
         MalixNative.PPU_ERROR -> "instrução não suportada pela PPU"
         MalixNative.SPU_ERROR -> "instrução não suportada pelo SPU"
         MalixNative.GPU_FIFO_ERROR -> "comando inválido para a GPU"
+        MalixNative.MEMORY_FAULT -> "acesso à memória fora dos limites"
         MalixNative.PANIC -> "erro interno"
         else -> "código $code"
     }

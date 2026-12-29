@@ -7,6 +7,9 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.FrameLayout
@@ -15,14 +18,20 @@ import android.widget.TextView
 import androidx.activity.ComponentActivity
 
 /**
- * Tela de jogo: carrega o ELF escolhido e roda o núcleo em uma thread de fundo,
- * mostrando o quadro da GPU a cada passo. O loop é de fundo; a UI só recebe o bitmap pronto.
+ * Tela de jogo: roda o núcleo em uma thread de fundo e mostra o quadro da GPU.
+ *
+ * Toda chamada ao núcleo acontece na thread de fundo. A entrada do controle chega na thread
+ * de UI e é guardada em campos voláteis, que a thread de fundo lê a cada lote de rodadas.
  */
 class PlayActivity : ComponentActivity() {
 
     private val principal = Handler(Looper.getMainLooper())
     @Volatile private var rodando = false
     private var thread: Thread? = null
+
+    @Volatile private var botoesTeclas = 0
+    @Volatile private var botoesHat = 0
+    @Volatile private var analogicos = PadInput.empacotar(128, 128, 128, 128)
 
     private lateinit var imagem: ImageView
     private lateinit var status: TextView
@@ -53,11 +62,11 @@ class PlayActivity : ComponentActivity() {
 
         val uri = intent.getStringExtra(EXTRA_URI)?.let(Uri::parse)
         val nome = intent.getStringExtra(EXTRA_NOME) ?: "jogo"
-        if (uri == null) {
-            status.text = "Nenhum jogo selecionado."
-            return
+        when {
+            !MalixNative.disponivel -> status.text = "Este aparelho não tem o núcleo (requer 64 bits)."
+            uri == null -> status.text = "Nenhum jogo selecionado."
+            else -> iniciar(uri, nome)
         }
-        iniciar(uri, nome)
     }
 
     private fun iniciar(uri: Uri, nome: String) {
@@ -88,6 +97,7 @@ class PlayActivity : ComponentActivity() {
                 }
                 val pixels = IntArray(largura * altura)
                 while (rodando) {
+                    MalixNative.setPad(handle, botoesTeclas or botoesHat, analogicos)
                     val code = MalixNative.run(handle, LOTE_DE_RODADAS)
                     if (code != MalixNative.OK) {
                         mostrar("$nome parou: ${descreverErro(code)}.")
@@ -109,6 +119,34 @@ class PlayActivity : ComponentActivity() {
         }.apply { start() }
     }
 
+    /** Teclas e botões do controle: guardam o estado para a thread de fundo. */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val bit = PadInput.bitDoBotao(event.keyCode)
+        if (bit == 0) return super.dispatchKeyEvent(event)
+        when (event.action) {
+            KeyEvent.ACTION_DOWN -> botoesTeclas = botoesTeclas or bit
+            KeyEvent.ACTION_UP -> botoesTeclas = botoesTeclas and bit.inv()
+        }
+        return true
+    }
+
+    /** Analógicos e cruz digital de um controle. */
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        val controle = (event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+        if (!controle) return super.dispatchGenericMotionEvent(event)
+        analogicos = PadInput.empacotar(
+            PadInput.eixoParaByte(event.getAxisValue(MotionEvent.AXIS_X)),
+            PadInput.eixoParaByte(event.getAxisValue(MotionEvent.AXIS_Y)),
+            PadInput.eixoParaByte(event.getAxisValue(MotionEvent.AXIS_Z)),
+            PadInput.eixoParaByte(event.getAxisValue(MotionEvent.AXIS_RZ)),
+        )
+        botoesHat = PadInput.botoesDoHat(
+            event.getAxisValue(MotionEvent.AXIS_HAT_X),
+            event.getAxisValue(MotionEvent.AXIS_HAT_Y),
+        )
+        return true
+    }
+
     private fun mostrar(texto: String) {
         principal.post { status.text = texto }
     }
@@ -117,6 +155,7 @@ class PlayActivity : ComponentActivity() {
         MalixNative.PPU_ERROR -> "instrução não suportada pela PPU"
         MalixNative.SPU_ERROR -> "instrução não suportada pelo SPU"
         MalixNative.GPU_FIFO_ERROR -> "comando inválido para a GPU"
+        MalixNative.MEMORY_FAULT -> "acesso à memória fora dos limites"
         MalixNative.PANIC -> "erro interno"
         else -> "código $code"
     }

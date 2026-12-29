@@ -21,9 +21,17 @@ object MalixNative {
     const val GPU_FIFO_ERROR = -5
     const val PANIC = -6
     const val BUFFER_TOO_SMALL = -7
+    const val MEMORY_FAULT = -8
 
-    init {
+    /**
+     * False quando não há núcleo para este aparelho (por exemplo, 32 bits).
+     * Nesse caso, as telas abrem, mas nenhuma chamada nativa deve ser feita.
+     */
+    val disponivel: Boolean = try {
         System.loadLibrary("malix_jni")
+        true
+    } catch (e: UnsatisfiedLinkError) {
+        false
     }
 
     /** Cria uma máquina. Devolve 0 se falhar. */
@@ -37,6 +45,9 @@ object MalixNative {
 
     /** Executa rodadas do agendador. */
     external fun run(handle: Long, rounds: Long): Int
+
+    /** Atualiza o controle visto pelo jogo. Chamar só na thread que roda o núcleo. */
+    external fun setPad(handle: Long, buttons: Int, sticks: Int): Int
 
     /** Copia o último quadro (ARGB) para [out]. Devolve os pixels copiados ou um código negativo. */
     external fun frame(handle: Long, out: IntArray): Int

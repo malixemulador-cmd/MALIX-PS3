@@ -86,10 +86,11 @@ class LibraryActivity : ComponentActivity() {
 
     private fun atualizar() {
         val jogos = biblioteca.listar()
+        val aviso = if (MalixNative.disponivel) "" else "\nNúcleo indisponível neste aparelho (requer 64 bits): você vê as telas, mas não joga."
         resumo.text = when {
-            biblioteca.pasta() == null -> "Escolha a pasta onde estão seus arquivos .elf."
-            jogos.isEmpty() -> "Nenhum arquivo .elf encontrado na pasta escolhida."
-            else -> "${jogos.size} jogo(s)"
+            biblioteca.pasta() == null -> "Escolha a pasta onde estão seus arquivos .elf.$aviso"
+            jogos.isEmpty() -> "Nenhum arquivo .elf encontrado na pasta escolhida.$aviso"
+            else -> "${jogos.size} jogo(s)$aviso"
         }
         grade.adapter = AdaptadorJogos(jogos) { jogo ->
             startActivity(

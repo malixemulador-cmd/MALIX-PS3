@@ -20,6 +20,7 @@ pub const MALIX_SPU_ERROR: i32 = -4;
 pub const MALIX_GPU_FIFO_ERROR: i32 = -5;
 pub const MALIX_PANIC: i32 = -6;
 pub const MALIX_BUFFER_TOO_SMALL: i32 = -7;
+pub const MALIX_MEMORY_FAULT: i32 = -8;
 
 /// Contadores copiados para o lado Android. Layout fixo (`repr(C)`).
 #[repr(C)]
@@ -41,6 +42,7 @@ fn code_of_machine_error(e: &MachineError) -> i32 {
         MachineError::Ppu(_) => MALIX_PPU_ERROR,
         MachineError::Spu(_) => MALIX_SPU_ERROR,
         MachineError::GpuFifo(_) => MALIX_GPU_FIFO_ERROR,
+        MachineError::MemoryFault(_) => MALIX_MEMORY_FAULT,
     }
 }
 
@@ -138,6 +140,23 @@ pub unsafe extern "C" fn malix_machine_stats(m: *const Machine, out: *mut MalixS
             gpu_nanos: s.gpu_nanos,
             frames: machine.gpu.presented_frames(),
         };
+        MALIX_OK
+    }));
+    outcome.unwrap_or(MALIX_PANIC)
+}
+
+/// Atualiza o estado do controle visto pela PPU.
+/// `buttons`: bits de botão (ver PadInput.kt). `sticks`: lx<<24 | ly<<16 | rx<<8 | ry.
+///
+/// # Safety
+/// `m` deve ser uma máquina válida e não pode estar em uso por outra thread.
+#[no_mangle]
+pub unsafe extern "C" fn malix_machine_set_pad(m: *mut Machine, buttons: u32, sticks: u32) -> i32 {
+    if m.is_null() {
+        return MALIX_NULL_POINTER;
+    }
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        (*m).set_pad(buttons, sticks);
         MALIX_OK
     }));
     outcome.unwrap_or(MALIX_PANIC)
@@ -248,6 +267,16 @@ mod tests {
                 MALIX_BUFFER_TOO_SMALL as i64
             );
             assert_eq!(malix_machine_frame(std::ptr::null(), buf.as_mut_ptr(), 8), MALIX_NULL_POINTER as i64);
+            malix_machine_free(m);
+        }
+    }
+
+    #[test]
+    fn set_pad_chega_a_ppu() {
+        unsafe {
+            let m = malix_machine_new(2, 2, 64);
+            assert_eq!(malix_machine_set_pad(m, 0x4000, 0x8080_8080), MALIX_OK);
+            assert_eq!(malix_machine_set_pad(std::ptr::null_mut(), 0, 0), MALIX_NULL_POINTER);
             malix_machine_free(m);
         }
     }

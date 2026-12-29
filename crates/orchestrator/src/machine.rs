@@ -24,6 +24,12 @@ use crate::Orchestrator;
 
 /// Endereço da janela de comandos da GPU, fora da RAM.
 pub const GPU_FIFO_ADDR: u64 = 0x7000_0000;
+/// Endereço do estado do controle: duas palavras, só leitura para a PPU.
+/// Palavra 0 (botões, bit 0 = menos significativo): 0 SELECT, 1 L3, 2 R3, 3 START,
+/// 4 CIMA, 5 DIREITA, 6 BAIXO, 7 ESQUERDA, 8 L2, 9 R2, 10 L1, 11 R1, 12 TRIÂNGULO,
+/// 13 CÍRCULO, 14 X, 15 QUADRADO. ATENÇÃO: convenção interna, a confirmar com o pad real.
+/// Palavra 1 (analógicos): lx<<24 | ly<<16 | rx<<8 | ry, cada um de 0 a 255 (centro 128).
+pub const PAD_ADDR: u64 = 0x7100_0000;
 
 /// nop do SPU (op11 = 0x201).
 const SPU_NOP: u32 = 0x4020_0000;
@@ -39,11 +45,18 @@ pub enum MachineError {
     Spu(SpuStepError),
     /// Palavra desconhecida escrita na janela de comandos da GPU.
     GpuFifo(u32),
+    /// Acesso da PPU fora da RAM e das janelas mapeadas. O endereço vem do programa.
+    MemoryFault(u64),
 }
 
-/// Memória da PPU: RAM plana mais a janela de comandos da GPU.
+/// Memória da PPU: RAM plana, janela de comandos da GPU e estado do controle.
 pub struct PpuMemory {
     ram: FlatMemory,
+    /// Estado do controle: [botões, analógicos]. Atualizado pelo orquestrador.
+    pad: [u32; 2],
+    /// Primeiro acesso inválido da rodada, para virar erro no agendador.
+    /// `Cell` porque as leituras usam `&self`.
+    oob: std::cell::Cell<Option<u64>>,
     gpu_out: VecDeque<Command>,
     /// Comando parcial da FIFO: código e argumentos já recebidos.
     kind: u32,
@@ -56,6 +69,8 @@ impl PpuMemory {
     pub fn new(size: usize) -> Self {
         Self {
             ram: FlatMemory::new(size),
+            pad: [0; 2],
+            oob: std::cell::Cell::new(None),
             gpu_out: VecDeque::new(),
             kind: 0,
             args: Vec::new(),
@@ -101,33 +116,78 @@ impl PpuMemory {
     }
 }
 
+impl PpuMemory {
+    /// Verifica se [addr, addr + n) cabe na RAM. Se não couber, registra a falha.
+    fn in_ram(&self, addr: u64, n: u64) -> bool {
+        let ok = addr.checked_add(n).is_some_and(|end| end <= self.ram.size());
+        if !ok && self.oob.get().is_none() {
+            self.oob.set(Some(addr));
+        }
+        ok
+    }
+
+    fn pad_word(&self, addr: u64) -> Option<u32> {
+        match addr {
+            a if a == PAD_ADDR => Some(self.pad[0]),
+            a if a == PAD_ADDR + 4 => Some(self.pad[1]),
+            _ => None,
+        }
+    }
+
+    /// Atualiza o estado do controle visto pela PPU.
+    pub fn set_pad(&mut self, buttons: u32, sticks: u32) {
+        self.pad = [buttons, sticks];
+    }
+}
+
 impl Memory for PpuMemory {
     fn size(&self) -> u64 {
         self.ram.size()
     }
     fn read_u8(&self, addr: u64) -> u8 {
-        if addr == GPU_FIFO_ADDR { 0 } else { self.ram.read_u8(addr) }
+        if addr == GPU_FIFO_ADDR || self.pad_word(addr & !3).is_some() {
+            return 0;
+        }
+        if !self.in_ram(addr, 1) {
+            return 0;
+        }
+        self.ram.read_u8(addr)
     }
     fn read_u16(&self, addr: u64) -> u16 {
-        if addr == GPU_FIFO_ADDR { 0 } else { self.ram.read_u16(addr) }
+        if addr == GPU_FIFO_ADDR || self.pad_word(addr & !3).is_some() {
+            return 0;
+        }
+        if !self.in_ram(addr, 2) {
+            return 0;
+        }
+        self.ram.read_u16(addr)
     }
     fn read_u32(&self, addr: u64) -> u32 {
-        if addr == GPU_FIFO_ADDR { 0 } else { self.ram.read_u32(addr) }
+        if let Some(w) = self.pad_word(addr) {
+            return w;
+        }
+        if addr == GPU_FIFO_ADDR {
+            return 0;
+        }
+        if !self.in_ram(addr, 4) {
+            return 0;
+        }
+        self.ram.read_u32(addr)
     }
     fn write_u8(&mut self, addr: u64, value: u8) {
-        if addr != GPU_FIFO_ADDR {
+        if addr != GPU_FIFO_ADDR && self.in_ram(addr, 1) {
             self.ram.write_u8(addr, value);
         }
     }
     fn write_u16(&mut self, addr: u64, value: u16) {
-        if addr != GPU_FIFO_ADDR {
+        if addr != GPU_FIFO_ADDR && self.in_ram(addr, 2) {
             self.ram.write_u16(addr, value);
         }
     }
     fn write_u32(&mut self, addr: u64, value: u32) {
         if addr == GPU_FIFO_ADDR {
             self.fifo_write(value);
-        } else {
+        } else if self.in_ram(addr, 4) {
             self.ram.write_u32(addr, value);
         }
     }
@@ -185,6 +245,11 @@ impl Machine {
         }
     }
 
+    /// Atualiza o estado do controle que a PPU lê em `PAD_ADDR`.
+    pub fn set_pad(&mut self, buttons: u32, sticks: u32) {
+        self.ppu_mem.set_pad(buttons, sticks);
+    }
+
     /// Contadores acumulados até agora.
     pub fn stats(&self) -> Stats {
         self.stats
@@ -210,6 +275,9 @@ impl Machine {
             let mut args = [0u64; 8];
             args.copy_from_slice(&self.ppu.gpr[3..11]);
             self.ppu.gpr[3] = self.lv2.dispatch(number, args, &self.ppu_mem);
+        }
+        if let Some(addr) = self.ppu_mem.oob.take() {
+            return Err(MachineError::MemoryFault(addr));
         }
         if let Some(word) = self.ppu_mem.fault.take() {
             return Err(MachineError::GpuFifo(word));
@@ -525,6 +593,35 @@ mod tests {
         assert_eq!(m.lv2.exit_code(), Some(0));
         // A execução para ao sair, sem gastar as 100 rodadas pedidas.
         assert!(m.stats().rounds < 100);
+    }
+
+    #[test]
+    fn ppu_le_o_estado_do_controle() {
+        let mut m = Machine::new(0, 4096, Gpu::new(2, 2));
+        let lwz = |rd: u32, ra: u32, d: u32| (32 << 26) | (rd << 21) | (ra << 16) | d;
+        let program = [
+            addis(3, 0, (PAD_ADDR >> 16) as i16), // r3 = PAD_ADDR
+            lwz(4, 3, 0),                         // r4 = botões
+            lwz(5, 3, 4),                         // r5 = analógicos
+        ];
+        fill_ppu(&mut m, &program);
+        m.set_pad(0x4000, 0x8080_8080);
+        m.run(3).unwrap();
+        assert_eq!(m.ppu.gpr[4], 0x4000);
+        assert_eq!(m.ppu.gpr[5], 0x8080_8080);
+    }
+
+    #[test]
+    fn acesso_fora_da_ram_vira_erro_sem_panico() {
+        let mut m = Machine::new(0, 64, Gpu::new(2, 2));
+        // lwz r4, 0(r3) com r3 = 0x1000, fora da RAM de 64 bytes.
+        let program = [
+            addis(3, 0, 0),
+            addi(3, 3, 0x1000),
+            (32 << 26) | (4 << 21) | (3 << 16),
+        ];
+        fill_ppu(&mut m, &program);
+        assert_eq!(m.run(3), Err(MachineError::MemoryFault(0x1000)));
     }
 
     #[test]
