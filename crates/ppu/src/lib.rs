@@ -70,6 +70,8 @@ pub enum StepError {
 }
 
 pub struct Ppu {
+    /// Ativado por `sc` (chamada de sistema). O chamador resolve e limpa o flag.
+    pub syscall_pending: bool,
     pub gpr: [u64; 32],
     /// Registrador de condição: 8 campos de 4 bits (LT, GT, EQ, SO), CR0 nos bits mais altos.
     pub cr: u32,
@@ -80,7 +82,7 @@ pub struct Ppu {
 
 impl Ppu {
     pub fn new(entry: u64) -> Self {
-        Self { gpr: [0; 32], cr: 0, pc: entry, lr: 0, ctr: 0 }
+        Self { syscall_pending: false, gpr: [0; 32], cr: 0, pc: entry, lr: 0, ctr: 0 }
     }
 
     /// Lê o bit `i` do CR (0 = CR0.LT, 1 = CR0.GT, ... 31 = CR7.SO).
@@ -133,6 +135,8 @@ impl Ppu {
             36 => mem.write_u32(base(self).wrapping_add(simm as u64), self.gpr[rd] as u32),
             38 => mem.write_u8(base(self).wrapping_add(simm as u64), self.gpr[rd] as u8),
             44 => mem.write_u16(base(self).wrapping_add(simm as u64), self.gpr[rd] as u16),
+            // sc: chamada de sistema (LEV = 0). A resolução é feita pelo chamador.
+            17 if word == 0x4400_0002 => self.syscall_pending = true,
             // Desvio condicional: bc BO, BI, BD
             16 => {
                 let bd = ((word & 0xfffc) as u16 as i16) as i64;
@@ -326,6 +330,16 @@ mod tests {
         ppu.lr = 0x40;
         ppu.step(&mut mem).unwrap();
         assert_eq!(ppu.pc, 0x40);
+    }
+
+    #[test]
+    fn sc_marca_chamada_pendente_e_avanca() {
+        let mut mem = FlatMemory::new(64);
+        put(&mut mem, 0, &[0x4400_0002]);
+        let mut ppu = Ppu::new(0);
+        ppu.step(&mut mem).unwrap();
+        assert!(ppu.syscall_pending);
+        assert_eq!(ppu.pc, 4);
     }
 
     #[test]

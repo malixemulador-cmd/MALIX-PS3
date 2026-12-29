@@ -9,3 +9,4 @@ license.workspace = true
 malix-spu = { path = "../spu" }
 malix-gpu = { path = "../gpu" }
 malix-ppu = { path = "../ppu" }
+malix-lv2 = { path = "../lv2" }

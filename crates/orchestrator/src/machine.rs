@@ -13,6 +13,7 @@ use std::collections::VecDeque;
 use std::time::Instant;
 
 use malix_gpu::{Command, Gpu};
+use malix_lv2::Lv2;
 use malix_ppu::{FlatMemory, Memory, Ppu, StepError as PpuStepError};
 use malix_spu::{Spu, StepError as SpuStepError, Step};
 
@@ -150,6 +151,8 @@ pub struct Machine {
     pub orch: Orchestrator,
     pub ppu: Ppu,
     pub ppu_mem: PpuMemory,
+    /// Camada de sistema: resolve as chamadas `sc` da PPU.
+    pub lv2: Lv2,
     pub spu: Spu,
     spu_port: SpuPort,
     spu_ep: CoreEndpoint,
@@ -173,6 +176,7 @@ impl Machine {
             orch,
             ppu: Ppu::new(entry),
             ppu_mem: PpuMemory::new(mem_size),
+            lv2: Lv2::new(1),
             spu,
             spu_port: SpuPort::new(),
             spu_ep,
@@ -199,6 +203,14 @@ impl Machine {
         self.ppu.step(&mut self.ppu_mem).map_err(MachineError::Ppu)?;
         self.stats.ppu_steps += 1;
         self.stats.ppu_nanos += t.elapsed().as_nanos() as u64;
+        if self.ppu.syscall_pending {
+            self.ppu.syscall_pending = false;
+            // Convenção: número em r0, argumentos em r3..r10, resultado em r3.
+            let number = self.ppu.gpr[0];
+            let mut args = [0u64; 8];
+            args.copy_from_slice(&self.ppu.gpr[3..11]);
+            self.ppu.gpr[3] = self.lv2.dispatch(number, args, &self.ppu_mem);
+        }
         if let Some(word) = self.ppu_mem.fault.take() {
             return Err(MachineError::GpuFifo(word));
         }
@@ -220,9 +232,12 @@ impl Machine {
         Ok(())
     }
 
-    /// Executa `n` rodadas, parando no primeiro erro de núcleo.
+    /// Executa até `n` rodadas, parando no primeiro erro de núcleo ou quando o processo sair.
     pub fn run(&mut self, n: usize) -> Result<(), MachineError> {
         for _ in 0..n {
+            if self.lv2.exit_code().is_some() {
+                break;
+            }
             self.round()?;
         }
         Ok(())
@@ -487,6 +502,29 @@ mod tests {
         mem.write_u32(GPU_FIFO_ADDR, 42);
         assert_eq!(mem.fault, Some(42));
         assert!(mem.gpu_out.is_empty());
+    }
+
+    #[test]
+    fn programa_escreve_no_terminal_e_sai_pela_lv2() {
+        let mut m = Machine::new(0, 4096, Gpu::new(2, 2));
+        let program = [
+            addi(4, 0, 0x800), // r4 = endereço do texto
+            addi(5, 0, 2),     // r5 = tamanho
+            addi(3, 0, 0),     // r3 = canal
+            addi(0, 0, 403),   // r0 = SYS_TTY_WRITE
+            0x4400_0002,       // sc
+            addi(3, 0, 0),     // código de saída 0
+            addi(0, 0, 22),    // r0 = SYS_PROCESS_EXIT
+            0x4400_0002,       // sc
+        ];
+        fill_ppu(&mut m, &program);
+        m.ppu_mem.write_u8(0x800, b'o');
+        m.ppu_mem.write_u8(0x801, b'k');
+        m.run(100).unwrap();
+        assert_eq!(m.lv2.output(), b"ok");
+        assert_eq!(m.lv2.exit_code(), Some(0));
+        // A execução para ao sair, sem gastar as 100 rodadas pedidas.
+        assert!(m.stats().rounds < 100);
     }
 
     #[test]
