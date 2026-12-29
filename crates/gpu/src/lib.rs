@@ -438,6 +438,40 @@ mod tests {
         }
     }
 
+    /// Teste pesado da invariante, com muitos comandos e tamanhos maiores.
+    /// Rodar com: `cargo test --release -p malix-gpu -- --ignored`
+    #[test]
+    #[ignore]
+    fn invariante_bate_com_modelo_de_referencia_pesado() {
+        const CORES: [u32; 4] = [0xff00_0000, 0xff11_1111, 0xff22_2222, 0xff33_3333];
+        for &(w, h) in &[(7usize, 5usize), (64, 32), (128, 72)] {
+            for seed in 1..=8u64 {
+                let mut rng = Lcg(seed * 104729 + w as u64);
+                let mut gpu = Gpu::new(w, h);
+                let mut reference = Reference::new(w, h);
+                for step in 0..100_000 {
+                    let cmd = match rng.next(10) {
+                        0 => Command::SetClearColor(CORES[rng.next(4) as usize]),
+                        1 | 2 => Command::Clear,
+                        3 => Command::Present,
+                        _ => Command::FillRect {
+                            x: rng.next(w as u64 + 4) as u32,
+                            y: rng.next(h as u64 + 4) as u32,
+                            w: rng.next(w as u64 + 4) as u32,
+                            h: rng.next(h as u64 + 4) as u32,
+                            color: CORES[rng.next(4) as usize],
+                        },
+                    };
+                    gpu.push(cmd);
+                    gpu.process();
+                    reference.apply(cmd);
+                    assert_eq!(gpu.back.pixels, reference.back, "passo {step}, seed {seed}");
+                    assert_eq!(gpu.front.pixels, reference.front, "passo {step}, seed {seed}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn pixel_fora_do_quadro_e_none() {
         let gpu = Gpu::new(2, 2);

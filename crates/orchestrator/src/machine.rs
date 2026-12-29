@@ -369,6 +369,123 @@ mod tests {
         assert_eq!(m.stats().gpu_commands, 2);
     }
 
+    /// Modelo de referência do protocolo: preenchimento completo, sem otimizações.
+    struct RefModel {
+        w: usize,
+        h: usize,
+        clear: u32,
+        back: Vec<u32>,
+        front: Vec<u32>,
+    }
+
+    impl RefModel {
+        fn new(w: usize, h: usize) -> Self {
+            Self { w, h, clear: 0xff00_0000, back: vec![0; w * h], front: vec![0; w * h] }
+        }
+        fn apply(&mut self, cmd: Command) {
+            match cmd {
+                Command::SetClearColor(c) => self.clear = c,
+                Command::Clear => self.back.fill(self.clear),
+                Command::Present => std::mem::swap(&mut self.front, &mut self.back),
+                Command::FillRect { x, y, w, h, color } => {
+                    let (x, y, w, h) = (x as usize, y as usize, w as usize, h as usize);
+                    for row in y..(y + h).min(self.h) {
+                        for col in x..(x + w).min(self.w) {
+                            self.back[row * self.w + col] = color;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    struct Lcg(u64);
+    impl Lcg {
+        fn next(&mut self, bound: u64) -> u64 {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (self.0 >> 33) % bound
+        }
+    }
+
+    /// Codifica um comando no protocolo da FIFO da PPU.
+    fn encode(cmd: Command) -> Vec<u32> {
+        match cmd {
+            Command::SetClearColor(c) => vec![FIFO_SET_CLEAR_COLOR, c],
+            Command::Clear => vec![FIFO_CLEAR],
+            Command::Present => vec![FIFO_PRESENT],
+            Command::FillRect { x, y, w, h, color } => {
+                vec![FIFO_FILL_RECT, (x << 16) | y, (w << 16) | h, color]
+            }
+        }
+    }
+
+    /// Roda `ops` comandos válidos pela FIFO e compara a tela com o modelo a cada Present.
+    fn fuzz_fifo(w: usize, h: usize, seed: u64, ops: usize) {
+        const CORES: [u32; 4] = [0xff00_0000, 0xff11_1111, 0xff22_2222, 0xff33_3333];
+        let mut rng = Lcg(seed);
+        let mut mem = PpuMemory::new(64);
+        let mut gpu = Gpu::new(w, h);
+        let mut model = RefModel::new(w, h);
+        let mut frames = 0u64;
+        for step in 0..ops {
+            let cmd = match rng.next(10) {
+                0 => Command::SetClearColor(CORES[rng.next(4) as usize]),
+                1 | 2 => Command::Clear,
+                3 => Command::Present,
+                _ => Command::FillRect {
+                    x: rng.next(w as u64 + 4) as u32,
+                    y: rng.next(h as u64 + 4) as u32,
+                    w: rng.next(w as u64 + 4) as u32,
+                    h: rng.next(h as u64 + 4) as u32,
+                    color: CORES[rng.next(4) as usize],
+                },
+            };
+            for word in encode(cmd) {
+                mem.write_u32(GPU_FIFO_ADDR, word);
+            }
+            for c in mem.gpu_out.drain(..) {
+                gpu.push(c);
+            }
+            gpu.process();
+            model.apply(cmd);
+            assert!(mem.fault.is_none());
+            if matches!(cmd, Command::Present) {
+                frames += 1;
+                assert_eq!(gpu.front(), &model.front[..], "tela divergiu no passo {step} ({cmd:?})");
+            }
+        }
+        assert_eq!(gpu.presented_frames(), frames);
+    }
+
+    #[test]
+    fn fifo_bate_com_modelo_de_referencia() {
+        for &(w, h) in &[(13usize, 9usize), (32, 16)] {
+            for seed in 1..=2u64 {
+                fuzz_fifo(w, h, seed * 104729 + w as u64, 2000);
+            }
+        }
+    }
+
+    /// Teste pesado: muitas sementes e comandos. Rodar com:
+    /// `cargo test --release -p malix-orchestrator -- --ignored`
+    #[test]
+    #[ignore]
+    fn fifo_bate_com_modelo_de_referencia_pesado() {
+        for &(w, h) in &[(7usize, 5usize), (64, 32), (128, 72)] {
+            for seed in 1..=8u64 {
+                fuzz_fifo(w, h, seed * 7919 + w as u64, 100_000);
+            }
+        }
+    }
+
+    #[test]
+    fn palavra_invalida_na_fifo_fica_registrada_como_falha() {
+        let mut mem = PpuMemory::new(64);
+        mem.write_u32(GPU_FIFO_ADDR, 42);
+        assert_eq!(mem.fault, Some(42));
+        assert!(mem.gpu_out.is_empty());
+    }
+
     #[test]
     fn erro_de_instrucao_da_ppu_interrompe_a_execucao() {
         // Memória zerada: a PPU encontra a instrução 0x00000000, que não é suportada.
