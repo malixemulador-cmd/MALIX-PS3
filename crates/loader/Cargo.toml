@@ -3,6 +3,7 @@ name = "malix-loader"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [dependencies]
 malix-ppu = { path = "../ppu" }
