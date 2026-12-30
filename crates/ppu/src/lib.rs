@@ -12,6 +12,16 @@ pub trait Memory {
     fn write_u8(&mut self, addr: u64, value: u8);
     fn write_u16(&mut self, addr: u64, value: u16);
     fn write_u32(&mut self, addr: u64, value: u32);
+
+    /// Lê 64 bits big-endian (dois acessos de 32 bits).
+    fn read_u64(&self, addr: u64) -> u64 {
+        ((self.read_u32(addr) as u64) << 32) | self.read_u32(addr.wrapping_add(4)) as u64
+    }
+    /// Grava 64 bits big-endian (dois acessos de 32 bits).
+    fn write_u64(&mut self, addr: u64, value: u64) {
+        self.write_u32(addr, (value >> 32) as u32);
+        self.write_u32(addr.wrapping_add(4), value as u32);
+    }
 }
 
 /// Memória plana big-endian, para testes e para o carregador inicial.
@@ -150,6 +160,16 @@ impl Ppu {
                 self.gpr[ra] = r;
                 self.set_cr_field(0, (r as i64) < 0, (r as i64) > 0, r == 0);
             }
+            // ld rD, DS(rA): doubleword (xo 0; ldu não implementado)
+            58 if word & 3 == 0 => {
+                let ds = ((imm & 0xfffc) as u16 as i16) as i64;
+                self.gpr[rd] = mem.read_u64(base(self).wrapping_add(ds as u64));
+            }
+            // std rS, DS(rA): doubleword (xo 0)
+            62 if word & 3 == 0 => {
+                let ds = ((imm & 0xfffc) as u16 as i16) as i64;
+                mem.write_u64(base(self).wrapping_add(ds as u64), self.gpr[rd]);
+            }
             // Loads e stores: EA = (rA|0) + d
             32 => self.gpr[rd] = mem.read_u32(base(self).wrapping_add(simm as u64)) as u64,
             34 => self.gpr[rd] = mem.read_u8(base(self).wrapping_add(simm as u64)) as u64,
@@ -280,6 +300,32 @@ impl Ppu {
                     922 => Some((ra, s_val as u16 as i16 as i64 as u64)),
                     // extsb rA, rS
                     954 => Some((ra, s_val as u8 as i8 as i64 as u64)),
+                    // ldx rD, rA, rB (doubleword)
+                    21 => {
+                        self.gpr[rd] = mem.read_u64(ea);
+                        None
+                    }
+                    // stdx rS, rA, rB (doubleword)
+                    149 => {
+                        mem.write_u64(ea, s_val);
+                        None
+                    }
+                    // mulld rD, rA, rB (64 bits)
+                    233 | 745 => Some((rd, a.wrapping_mul(b))),
+                    // divd rD, rA, rB (64 bits com sinal; 0 se divisor 0 ou overflow)
+                    489 | 1001 => Some((rd, dividir_d(a as i64, b as i64))),
+                    // sld rA, rS, rB
+                    27 => Some((ra, sld(s_val, b))),
+                    // srd rA, rS, rB
+                    539 => Some((ra, srd(s_val, b))),
+                    // srad rA, rS, rB (com sinal)
+                    794 => Some((ra, srad(s_val, b))),
+                    // sradi rA, rS, SH: SH[0:4] no campo rB e SH[5] no bit 1 do XO
+                    826 | 827 => Some((ra, sradi(s_val, rb as u32 | ((xo & 1) << 5)))),
+                    // extsw rA, rS
+                    986 => Some((ra, s_val as u32 as i32 as i64 as u64)),
+                    // cntlzd rA, rS
+                    58 => Some((ra, s_val.leading_zeros() as u64)),
                     _ => return Err(illegal),
                 };
                 if let Some((alvo, valor)) = resultado {
@@ -341,6 +387,38 @@ fn sraw(s: u64, b: u64) -> u64 {
 /// srawi: deslocamento aritmético de 32 bits por uma constante de 0 a 31.
 fn srawi(s: u64, sh: u32) -> u64 {
     ((s as u32 as i32) >> (sh & 0x1f)) as i64 as u64
+}
+
+/// Divisão com sinal de 64 bits. Divisor zero ou MIN/-1 devolvem 0 (resultado indefinido no manual).
+fn dividir_d(a: i64, b: i64) -> u64 {
+    if b == 0 || (a == i64::MIN && b == -1) {
+        0
+    } else {
+        (a / b) as u64
+    }
+}
+
+/// sld: desloca 64 bits à esquerda por rB[57..63]; 0 se o deslocamento for >= 64.
+fn sld(s: u64, b: u64) -> u64 {
+    let n = b & 0x7f;
+    if n & 0x40 != 0 { 0 } else { s << (n as u32) }
+}
+
+/// srd: desloca 64 bits à direita por rB[57..63]; 0 se o deslocamento for >= 64.
+fn srd(s: u64, b: u64) -> u64 {
+    let n = b & 0x7f;
+    if n & 0x40 != 0 { 0 } else { s >> (n as u32) }
+}
+
+/// srad: deslocamento aritmético de 64 bits; além de 63, preenche com o bit de sinal.
+fn srad(s: u64, b: u64) -> u64 {
+    let n = (b & 0x7f) as u32;
+    ((s as i64) >> n.min(63)) as u64
+}
+
+/// sradi: deslocamento aritmético de 64 bits por uma constante de 0 a 63.
+fn sradi(s: u64, sh: u32) -> u64 {
+    ((s as i64) >> (sh & 0x3f)) as u64
 }
 
 #[cfg(test)]
@@ -538,6 +616,63 @@ mod tests {
         assert!(ppu.cr_bit(1));
         let xoris = (27 << 26) | (3 << 21) | (5 << 16) | 0x0001;
         assert_eq!(exec(xoris, &[(3, 0)]).gpr[5], 0x10000);
+    }
+
+    #[test]
+    fn ld_e_std_fazem_ida_e_volta_de_64_bits() {
+        let mut mem = FlatMemory::new(64);
+        // std r5, 16(r3) ; ld r6, 16(r3)
+        let std = (62 << 26) | (5 << 21) | (3 << 16) | 16;
+        let ld = (58 << 26) | (6 << 21) | (3 << 16) | 16;
+        put(&mut mem, 0, &[std, ld]);
+        let mut ppu = Ppu::new(0);
+        ppu.gpr[5] = 0x1122_3344_5566_7788;
+        ppu.step(&mut mem).unwrap();
+        ppu.step(&mut mem).unwrap();
+        assert_eq!(ppu.gpr[6], 0x1122_3344_5566_7788);
+        // big-endian: primeiro byte em 16 é o mais significativo
+        assert_eq!(mem.read_u8(16), 0x11);
+    }
+
+    #[test]
+    fn ldx_e_stdx_usam_rb() {
+        let mut mem = FlatMemory::new(64);
+        mem.write_u64(24, 0xdead_beef_0bad_f00d);
+        // ldx r5, r3, r4 com r3 = 8 e r4 = 16 => endereço 24
+        put(&mut mem, 0, &[xf(21, 5, 3, 4, false)]);
+        let mut ppu = Ppu::new(0);
+        ppu.gpr[3] = 8;
+        ppu.gpr[4] = 16;
+        ppu.step(&mut mem).unwrap();
+        assert_eq!(ppu.gpr[5], 0xdead_beef_0bad_f00d);
+    }
+
+    #[test]
+    fn mulld_e_divd() {
+        let ppu = exec(xf(233, 5, 3, 4, false), &[(3, 3), (4, (-4i64) as u64)]);
+        assert_eq!(ppu.gpr[5] as i64, -12);
+        let ppu = exec(xf(489, 5, 3, 4, false), &[(3, 100), (4, (-7i64) as u64)]);
+        assert_eq!(ppu.gpr[5] as i64, -14);
+        let ppu = exec(xf(489, 5, 3, 4, false), &[(3, 100), (4, 0)]);
+        assert_eq!(ppu.gpr[5], 0);
+    }
+
+    #[test]
+    fn deslocamentos_de_64_bits() {
+        assert_eq!(exec(xf(27, 3, 5, 4, false), &[(3, 1), (4, 40)]).gpr[5], 1 << 40); // sld
+        assert_eq!(exec(xf(539, 3, 5, 4, false), &[(3, 1 << 40), (4, 40)]).gpr[5], 1); // srd
+        assert_eq!(exec(xf(27, 3, 5, 4, false), &[(3, 1), (4, 64)]).gpr[5], 0); // >= 64 zera
+        let neg = (-256i64) as u64;
+        assert_eq!(exec(xf(794, 3, 5, 4, false), &[(3, neg), (4, 4)]).gpr[5] as i64, -16); // srad
+        assert_eq!(exec(xf(826, 3, 5, 4, false), &[(3, neg)]).gpr[5] as i64, -16); // sradi 4
+        // sradi com SH de 32: bit 1 do XO é SH[5]
+        assert_eq!(exec(xf(827, 3, 5, 0, false), &[(3, 1 << 40)]).gpr[5], 256);
+    }
+
+    #[test]
+    fn extsw_e_cntlzd() {
+        assert_eq!(exec(xf(986, 3, 5, 0, false), &[(3, 0x8000_0000)]).gpr[5] as i64, -2147483648);
+        assert_eq!(exec(xf(58, 3, 5, 0, false), &[(3, 1)]).gpr[5], 63);
     }
 
     #[test]
