@@ -25,11 +25,17 @@ class GameLibrary(private val context: Context) {
         val raiz = pasta()?.let { DocumentFile.fromTreeUri(context, it) } ?: return emptyList()
         return raiz.listFiles()
             .filter { it.isFile && (it.name ?: "").lowercase().endsWith(".elf") }
-            .map { Jogo(nome = (it.name ?: "sem nome").removeSuffix(".elf"), uri = it.uri) }
+            .map {
+                Jogo(
+                    nome = (it.name ?: "sem nome").removeSuffix(".elf"),
+                    uri = it.uri,
+                    tamanho = it.length(),
+                )
+            }
             .sortedBy { it.nome.lowercase() }
     }
 
-    data class Jogo(val nome: String, val uri: Uri)
+    data class Jogo(val nome: String, val uri: Uri, val tamanho: Long)
 
     private companion object {
         const val CHAVE_PASTA = "pasta"
