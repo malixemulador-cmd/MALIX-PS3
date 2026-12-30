@@ -31,6 +31,27 @@ pub const GPU_FIFO_ADDR: u64 = 0x7000_0000;
 /// Palavra 1 (analógicos): lx<<24 | ly<<16 | rx<<8 | ry, cada um de 0 a 255 (centro 128).
 pub const PAD_ADDR: u64 = 0x7100_0000;
 
+/// Bits da palavra de botões do controle. A tabela é a mesma do `PadInput.kt` no app Android;
+/// o teste `bits_do_pad_batem_com_o_kotlin` garante que os dois lados continuam iguais.
+pub mod pad {
+    pub const SELECT: u32 = 1 << 0;
+    pub const L3: u32 = 1 << 1;
+    pub const R3: u32 = 1 << 2;
+    pub const START: u32 = 1 << 3;
+    pub const UP: u32 = 1 << 4;
+    pub const RIGHT: u32 = 1 << 5;
+    pub const DOWN: u32 = 1 << 6;
+    pub const LEFT: u32 = 1 << 7;
+    pub const L2: u32 = 1 << 8;
+    pub const R2: u32 = 1 << 9;
+    pub const L1: u32 = 1 << 10;
+    pub const R1: u32 = 1 << 11;
+    pub const TRIANGLE: u32 = 1 << 12;
+    pub const CIRCLE: u32 = 1 << 13;
+    pub const CROSS: u32 = 1 << 14;
+    pub const SQUARE: u32 = 1 << 15;
+}
+
 /// nop do SPU (op11 = 0x201).
 const SPU_NOP: u32 = 0x4020_0000;
 
@@ -632,5 +653,42 @@ mod tests {
             m.round(),
             Err(MachineError::Ppu(PpuStepError::IllegalInstruction { pc: 0, word: 0 }))
         );
+    }
+}
+
+#[cfg(test)]
+mod pad_sync_tests {
+    use super::pad;
+
+    /// Código-fonte do PadInput.kt, lido em tempo de compilação.
+    const PAD_KOTLIN: &str =
+        include_str!("../../../android/app/src/main/java/com/malix/ps3/PadInput.kt");
+
+    /// Extrai o valor de `const val NOME = 1 shl N` do Kotlin.
+    fn bit_kotlin(nome: &str) -> u32 {
+        let marcador = format!("const val {nome} = 1 shl ");
+        let inicio = PAD_KOTLIN
+            .find(&marcador)
+            .unwrap_or_else(|| panic!("{nome} ausente no PadInput.kt"))
+            + marcador.len();
+        let digitos: String = PAD_KOTLIN[inicio..]
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        1u32 << digitos.parse::<u32>().unwrap()
+    }
+
+    #[test]
+    fn bits_do_pad_batem_com_o_kotlin() {
+        let pares = [
+            ("SELECT", pad::SELECT), ("L3", pad::L3), ("R3", pad::R3), ("START", pad::START),
+            ("UP", pad::UP), ("RIGHT", pad::RIGHT), ("DOWN", pad::DOWN), ("LEFT", pad::LEFT),
+            ("L2", pad::L2), ("R2", pad::R2), ("L1", pad::L1), ("R1", pad::R1),
+            ("TRIANGLE", pad::TRIANGLE), ("CIRCLE", pad::CIRCLE), ("CROSS", pad::CROSS),
+            ("SQUARE", pad::SQUARE),
+        ];
+        for (nome, rust) in pares {
+            assert_eq!(bit_kotlin(nome), rust, "divergência no bit de {nome}");
+        }
     }
 }
