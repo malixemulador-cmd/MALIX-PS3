@@ -133,6 +133,66 @@ impl Spu {
                 x[2].wrapping_add(v),
                 x[3].wrapping_add(v),
             ];
+        } else if op11 == 0x040 {
+            // sf rT, rA, rB: subtração de palavras (rT = rB - rA). (a confirmar)
+            let (x, y) = (self.regs[ra], self.regs[rb]);
+            self.regs[rt] = std::array::from_fn(|i| y[i].wrapping_sub(x[i]));
+        } else if op11 == 0x0c1 {
+            // and rT, rA, rB (a confirmar)
+            let (x, y) = (self.regs[ra], self.regs[rb]);
+            self.regs[rt] = std::array::from_fn(|i| x[i] & y[i]);
+        } else if op11 == 0x041 {
+            // or rT, rA, rB (a confirmar)
+            let (x, y) = (self.regs[ra], self.regs[rb]);
+            self.regs[rt] = std::array::from_fn(|i| x[i] | y[i]);
+        } else if op11 == 0x241 {
+            // xor rT, rA, rB (a confirmar)
+            let (x, y) = (self.regs[ra], self.regs[rb]);
+            self.regs[rt] = std::array::from_fn(|i| x[i] ^ y[i]);
+        } else if op11 == 0x049 {
+            // nor rT, rA, rB (a confirmar)
+            let (x, y) = (self.regs[ra], self.regs[rb]);
+            self.regs[rt] = std::array::from_fn(|i| !(x[i] | y[i]));
+        } else if op11 == 0x001 {
+            // lnop: não faz nada, usado para alinhamento (a confirmar)
+        } else if op8 == 0x0c {
+            // sfi rT, rA, I10: rT = I10 - rA (a confirmar)
+            let x = self.regs[ra];
+            let v = i10 as u32;
+            self.regs[rt] = std::array::from_fn(|i| v.wrapping_sub(x[i]));
+        } else if op8 == 0x14 {
+            // andi rT, rA, I10 (a confirmar)
+            let x = self.regs[ra];
+            let v = i10 as u32;
+            self.regs[rt] = std::array::from_fn(|i| x[i] & v);
+        } else if op8 == 0x04 {
+            // ori rT, rA, I10 (a confirmar)
+            let x = self.regs[ra];
+            let v = i10 as u32;
+            self.regs[rt] = std::array::from_fn(|i| x[i] | v);
+        } else if op9 == 0x083 {
+            // ilh rT, I16: metade de 16 bits repetida em cada halfword (a confirmar)
+            let h = (i16v as u32) & 0xffff;
+            self.regs[rt] = [(h << 16) | h; 4];
+        } else if op9 == 0x082 {
+            // ilhu rT, I16: carrega I16 na metade alta de cada palavra (a confirmar)
+            let v = ((i16v as u32) & 0xffff) << 16;
+            self.regs[rt] = [v; 4];
+        } else if op9 == 0x064 {
+            // br I16: desvio relativo em palavras, a partir do PC (a confirmar)
+            self.pc = self.pc.wrapping_add((i16v << 2) as u32);
+            return Ok(Step::Executed);
+        } else if op9 == 0x040 || op9 == 0x042 {
+            // brz / brnz rT, I16: desvio se a palavra preferencial é zero / não zero (a confirmar)
+            let taken = (self.regs[rt][0] == 0) == (op9 == 0x040);
+            if taken {
+                self.pc = self.pc.wrapping_add((i16v << 2) as u32);
+                return Ok(Step::Executed);
+            }
+        } else if op11 == 0x1a8 {
+            // bi rA: desvio indireto para o endereço em rA (alinhado a 4) (a confirmar)
+            self.pc = self.regs[ra][0] & !3;
+            return Ok(Step::Executed);
         } else if op8 == 0x34 {
             // lqd rT, I10(rA): carrega quadword; deslocamento escalado por 16
             let ea = self.regs[ra][0].wrapping_add((i10 << 4) as u32);
@@ -239,6 +299,89 @@ mod tests {
             spu.step(),
             Err(StepError::UnsupportedChannel { pc: 0, channel: 5 })
         );
+    }
+
+    fn rr(op11: u32, rt: u32, ra: u32, rb: u32) -> u32 {
+        (op11 << 21) | (rb << 14) | (ra << 7) | rt
+    }
+
+    fn ri16(op9: u32, rt: u32, imm: i16) -> u32 {
+        (op9 << 23) | ((imm as u16 as u32) << 7) | rt
+    }
+
+    #[test]
+    fn sf_subtrai_rb_menos_ra() {
+        let mut spu = Spu::new(0);
+        put(&mut spu, 0, &[il(1, 3), il(2, 10), rr(0x040, 3, 1, 2)]);
+        for _ in 0..3 {
+            spu.step().unwrap();
+        }
+        assert_eq!(spu.regs[3], [7; 4]);
+    }
+
+    #[test]
+    fn logicas_rr_operam_lane_a_lane() {
+        let mut spu = Spu::new(0);
+        put(
+            &mut spu,
+            0,
+            &[il(1, 0x0f), il(2, 0x3c), rr(0x0c1, 3, 1, 2), rr(0x041, 4, 1, 2), rr(0x241, 5, 1, 2)],
+        );
+        for _ in 0..5 {
+            spu.step().unwrap();
+        }
+        assert_eq!(spu.regs[3], [0x0c; 4]); // and
+        assert_eq!(spu.regs[4], [0x3f; 4]); // or
+        assert_eq!(spu.regs[5], [0x33; 4]); // xor
+    }
+
+    #[test]
+    fn ilhu_e_ilh_carregam_metades() {
+        let mut spu = Spu::new(0);
+        put(&mut spu, 0, &[ri16(0x082, 3, 0x1234), ri16(0x083, 4, 0x0056)]);
+        spu.step().unwrap();
+        spu.step().unwrap();
+        assert_eq!(spu.regs[3], [0x1234_0000; 4]);
+        assert_eq!(spu.regs[4], [0x0056_0056; 4]);
+    }
+
+    #[test]
+    fn br_salta_relativo_em_palavras() {
+        let mut spu = Spu::new(0);
+        put(&mut spu, 0, &[ri16(0x064, 0, 2)]);
+        spu.step().unwrap();
+        assert_eq!(spu.pc, 8);
+    }
+
+    #[test]
+    fn brz_e_brnz_decidem_pela_palavra_preferencial() {
+        // brz r3, +2: salta se r3 == 0
+        let mut spu = Spu::new(0);
+        put(&mut spu, 0, &[ri16(0x040, 3, 2)]);
+        spu.step().unwrap();
+        assert_eq!(spu.pc, 8);
+
+        let mut spu = Spu::new(0);
+        put(&mut spu, 0, &[ri16(0x040, 3, 2)]);
+        spu.regs[3] = [1, 0, 0, 0];
+        spu.step().unwrap();
+        assert_eq!(spu.pc, 4);
+
+        // brnz r3, +2: salta se r3 != 0
+        let mut spu = Spu::new(0);
+        put(&mut spu, 0, &[ri16(0x042, 3, 2)]);
+        spu.regs[3] = [1, 0, 0, 0];
+        spu.step().unwrap();
+        assert_eq!(spu.pc, 8);
+    }
+
+    #[test]
+    fn bi_salta_para_o_endereco_em_ra() {
+        let mut spu = Spu::new(0);
+        put(&mut spu, 0, &[rr(0x1a8, 0, 5, 0)]);
+        spu.regs[5] = [0x100, 0, 0, 0];
+        spu.step().unwrap();
+        assert_eq!(spu.pc, 0x100);
     }
 
     #[test]
