@@ -85,12 +85,10 @@ class LibraryActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         biblioteca = GameLibrary(this)
 
-        // Tela cheia: esconde barras do sistema (aparecem só por gesto de deslizar).
+        // Tela cheia: esconde as barras do sistema.
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            hide(WindowInsetsCompat.Type.systemBars())
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BY_SWIPE
-        }
+        WindowInsetsControllerCompat(window, window.decorView)
+            .hide(WindowInsetsCompat.Type.systemBars())
 
         val raiz = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
