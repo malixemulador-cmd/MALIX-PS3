@@ -128,6 +128,28 @@ impl Ppu {
             }
             // ori rA, rS, UIMM (rd é rS)
             24 => self.gpr[ra] = self.gpr[rd] | imm as u64,
+            // mulli rD, rA, SIMM (low 64 bits)
+            7 => self.gpr[rd] = (self.gpr[ra] as i64).wrapping_mul(simm) as u64,
+            // subfic rD, rA, SIMM: rD = SIMM - rA
+            8 => self.gpr[rd] = (simm as u64).wrapping_sub(self.gpr[ra]),
+            // oris rA, rS, UIMM << 16
+            25 => self.gpr[ra] = self.gpr[rd] | ((imm as u64) << 16),
+            // xori rA, rS, UIMM
+            26 => self.gpr[ra] = self.gpr[rd] ^ imm as u64,
+            // xoris rA, rS, UIMM << 16
+            27 => self.gpr[ra] = self.gpr[rd] ^ ((imm as u64) << 16),
+            // andi. rA, rS, UIMM (sempre atualiza CR0)
+            28 => {
+                let r = self.gpr[rd] & imm as u64;
+                self.gpr[ra] = r;
+                self.set_cr_field(0, (r as i64) < 0, (r as i64) > 0, r == 0);
+            }
+            // andis. rA, rS, UIMM << 16 (sempre atualiza CR0)
+            29 => {
+                let r = self.gpr[rd] & ((imm as u64) << 16);
+                self.gpr[ra] = r;
+                self.set_cr_field(0, (r as i64) < 0, (r as i64) > 0, r == 0);
+            }
             // Loads e stores: EA = (rA|0) + d
             32 => self.gpr[rd] = mem.read_u32(base(self).wrapping_add(simm as u64)) as u64,
             34 => self.gpr[rd] = mem.read_u8(base(self).wrapping_add(simm as u64)) as u64,
@@ -188,29 +210,83 @@ impl Ppu {
                 }
                 next = if aa { li as u64 } else { self.pc.wrapping_add(li as u64) };
             }
-            // Formato X, opcode 31
+            // Formato X e XO, opcode 31. O campo XO de 10 bits ignora o bit OE dos
+            // formatos XO (add/addo, subf/subfo...): OE=1 é tratado como OE=0.
+            // Rc (bit 0) atualiza CR0 nas formas de registro.
             31 => {
                 let xo = (word >> 1) & 0x3ff;
-                match xo {
-                    // add rD, rA, rB
-                    266 => self.gpr[rd] = self.gpr[ra].wrapping_add(self.gpr[rb]),
+                let rc = word & 1 != 0;
+                let (s_val, a, b) = (self.gpr[rd], self.gpr[ra], self.gpr[rb]);
+                let ea = base(self).wrapping_add(b);
+                let resultado: Option<(usize, u64)> = match xo {
                     // cmp BF, L, rA, rB (com sinal)
                     0 => {
-                        let (a, b) = (self.gpr[ra] as i64, self.gpr[rb] as i64);
+                        let (a, b) = (a as i64, b as i64);
                         self.set_cr_field((rd >> 2) as u32, a < b, a > b, a == b);
+                        None
                     }
                     // cmpl BF, L, rA, rB (sem sinal)
                     32 => {
-                        let (a, b) = (self.gpr[ra], self.gpr[rb]);
                         self.set_cr_field((rd >> 2) as u32, a < b, a > b, a == b);
+                        None
                     }
                     // lwzx rD, rA, rB
                     23 => {
-                        self.gpr[rd] = mem.read_u32(base(self).wrapping_add(self.gpr[rb])) as u64;
+                        self.gpr[rd] = mem.read_u32(ea) as u64;
+                        None
                     }
                     // stwx rS, rA, rB
-                    151 => mem.write_u32(base(self).wrapping_add(self.gpr[rb]), self.gpr[rd] as u32),
+                    151 => {
+                        mem.write_u32(ea, s_val as u32);
+                        None
+                    }
+                    // add rD, rA, rB
+                    266 => Some((rd, a.wrapping_add(b))),
+                    // subf rD, rA, rB: rD = rB - rA
+                    40 => Some((rd, b.wrapping_sub(a))),
+                    // neg rD, rA
+                    104 => Some((rd, (a as i64).wrapping_neg() as u64)),
+                    // mullw rD, rA, rB: produto dos 32 bits baixos, estendido com sinal
+                    235 => Some((rd, (a as i32).wrapping_mul(b as i32) as i64 as u64)),
+                    // divw rD, rA, rB: quociente de 32 bits com sinal (0 se divisor 0 ou overflow)
+                    491 => Some((rd, dividir_w(a as i32, b as i32))),
+                    // and rA, rS, rB
+                    28 => Some((ra, s_val & b)),
+                    // andc rA, rS, rB
+                    60 => Some((ra, s_val & !b)),
+                    // or rA, rS, rB
+                    444 => Some((ra, s_val | b)),
+                    // orc rA, rS, rB
+                    412 => Some((ra, s_val | !b)),
+                    // xor rA, rS, rB
+                    316 => Some((ra, s_val ^ b)),
+                    // eqv rA, rS, rB
+                    284 => Some((ra, !(s_val ^ b))),
+                    // nand rA, rS, rB
+                    476 => Some((ra, !(s_val & b))),
+                    // nor rA, rS, rB
+                    124 => Some((ra, !(s_val | b))),
+                    // slw rA, rS, rB (32 bits)
+                    24 => Some((ra, slw(s_val, b))),
+                    // srw rA, rS, rB (32 bits)
+                    536 => Some((ra, srw(s_val, b))),
+                    // sraw rA, rS, rB (32 bits, com sinal)
+                    792 => Some((ra, sraw(s_val, b))),
+                    // srawi rA, rS, SH (SH no campo rB)
+                    824 => Some((ra, srawi(s_val, rb as u32))),
+                    // cntlzw rA, rS
+                    26 => Some((ra, (s_val as u32).leading_zeros() as u64)),
+                    // extsh rA, rS
+                    922 => Some((ra, s_val as u16 as i16 as i64 as u64)),
+                    // extsb rA, rS
+                    954 => Some((ra, s_val as u8 as i8 as i64 as u64)),
                     _ => return Err(illegal),
+                };
+                if let Some((alvo, valor)) = resultado {
+                    self.gpr[alvo] = valor;
+                    if rc {
+                        self.set_cr_field(0, (valor as i64) < 0, (valor as i64) > 0, valor == 0);
+                    }
                 }
             }
             _ => return Err(illegal),
@@ -232,6 +308,39 @@ impl Ppu {
         let cond_ok = bo & 0x10 != 0 || self.cr_bit(bi) == (bo & 0x08 != 0);
         ctr_ok && cond_ok
     }
+}
+
+/// Divisão com sinal de 32 bits. Divisor zero ou MIN/-1 devolvem 0 (resultado indefinido no manual).
+fn dividir_w(a: i32, b: i32) -> u64 {
+    if b == 0 || (a == i32::MIN && b == -1) {
+        0
+    } else {
+        (a / b) as i64 as u64
+    }
+}
+
+/// slw: desloca os 32 bits baixos à esquerda por rB[58..63]; 0 se o deslocamento for >= 32.
+fn slw(s: u64, b: u64) -> u64 {
+    let n = b & 0x3f;
+    if n & 0x20 != 0 { 0 } else { ((s as u32) << n) as u64 }
+}
+
+/// srw: desloca os 32 bits baixos à direita por rB[58..63]; 0 se o deslocamento for >= 32.
+fn srw(s: u64, b: u64) -> u64 {
+    let n = b & 0x3f;
+    if n & 0x20 != 0 { 0 } else { ((s as u32) >> n) as u64 }
+}
+
+/// sraw: deslocamento aritmético de 32 bits; além de 31, preenche com o bit de sinal.
+fn sraw(s: u64, b: u64) -> u64 {
+    let n = (b & 0x3f) as u32;
+    let a = s as u32 as i32;
+    (a >> n.min(31)) as i64 as u64
+}
+
+/// srawi: deslocamento aritmético de 32 bits por uma constante de 0 a 31.
+fn srawi(s: u64, sh: u32) -> u64 {
+    ((s as u32 as i32) >> (sh & 0x1f)) as i64 as u64
 }
 
 #[cfg(test)]
@@ -340,6 +449,95 @@ mod tests {
         ppu.step(&mut mem).unwrap();
         assert!(ppu.syscall_pending);
         assert_eq!(ppu.pc, 4);
+    }
+
+    /// Forma X/XO: opcode 31, rD (rS), rA, rB, XO e Rc.
+    fn xf(xo: u32, rd: u32, ra: u32, rb: u32, rc: bool) -> u32 {
+        (31 << 26) | (rd << 21) | (ra << 16) | (rb << 11) | (xo << 1) | rc as u32
+    }
+
+    /// Executa uma instrução com registradores pré-carregados e devolve o estado final.
+    fn exec(word: u32, regs: &[(usize, u64)]) -> Ppu {
+        let mut mem = FlatMemory::new(64);
+        put(&mut mem, 0, &[word]);
+        let mut ppu = Ppu::new(0);
+        for &(r, v) in regs {
+            ppu.gpr[r] = v;
+        }
+        ppu.step(&mut mem).unwrap();
+        ppu
+    }
+
+    #[test]
+    fn logica_and_or_xor() {
+        let r = [(3, 0xf0f0), (4, 0xff00)];
+        assert_eq!(exec(xf(28, 3, 5, 4, false), &r).gpr[5], 0xf000); // and
+        assert_eq!(exec(xf(444, 3, 5, 4, false), &r).gpr[5], 0xfff0); // or
+        assert_eq!(exec(xf(316, 3, 5, 4, false), &r).gpr[5], 0x0ff0); // xor
+        assert_eq!(exec(xf(124, 3, 5, 4, false), &r).gpr[5], !0xfff0u64); // nor
+    }
+
+    #[test]
+    fn subf_calcula_rb_menos_ra() {
+        let ppu = exec(xf(40, 5, 3, 4, false), &[(3, 3), (4, 10)]);
+        assert_eq!(ppu.gpr[5], 7);
+    }
+
+    #[test]
+    fn neg_inverte_o_sinal() {
+        let ppu = exec(xf(104, 5, 3, 0, false), &[(3, 9)]);
+        assert_eq!(ppu.gpr[5] as i64, -9);
+    }
+
+    #[test]
+    fn mullw_e_divw_com_sinal() {
+        let ppu = exec(xf(235, 5, 3, 4, false), &[(3, 6), (4, (-7i64) as u64)]);
+        assert_eq!(ppu.gpr[5] as i64, -42);
+        let ppu = exec(xf(491, 5, 3, 4, false), &[(3, 17), (4, 5)]);
+        assert_eq!(ppu.gpr[5], 3);
+        // divisão por zero não derruba o emulador
+        let ppu = exec(xf(491, 5, 3, 4, false), &[(3, 17), (4, 0)]);
+        assert_eq!(ppu.gpr[5], 0);
+    }
+
+    #[test]
+    fn deslocamentos_de_32_bits() {
+        assert_eq!(exec(xf(24, 3, 5, 4, false), &[(3, 1), (4, 4)]).gpr[5], 16); // slw
+        assert_eq!(exec(xf(536, 3, 5, 4, false), &[(3, 0x80), (4, 4)]).gpr[5], 8); // srw
+        assert_eq!(exec(xf(24, 3, 5, 4, false), &[(3, 1), (4, 32)]).gpr[5], 0); // >= 32 zera
+        let neg = (-16i32) as u32 as u64;
+        assert_eq!(exec(xf(792, 3, 5, 4, false), &[(3, neg), (4, 2)]).gpr[5] as i64, -4); // sraw
+        assert_eq!(exec(xf(824, 3, 5, 2, false), &[(3, neg)]).gpr[5] as i64, -4); // srawi
+    }
+
+    #[test]
+    fn cntlzw_extsb_extsh() {
+        assert_eq!(exec(xf(26, 3, 5, 0, false), &[(3, 1)]).gpr[5], 31);
+        assert_eq!(exec(xf(954, 3, 5, 0, false), &[(3, 0x80)]).gpr[5] as i64, -128);
+        assert_eq!(exec(xf(922, 3, 5, 0, false), &[(3, 0x8000)]).gpr[5] as i64, -32768);
+    }
+
+    #[test]
+    fn rc_atualiza_cr0() {
+        // and. com resultado zero marca EQ em CR0 (bit 2).
+        let ppu = exec(xf(28, 3, 5, 4, true), &[(3, 0xf0), (4, 0x0f)]);
+        assert!(ppu.cr_bit(2));
+        assert!(!ppu.cr_bit(1));
+    }
+
+    #[test]
+    fn imediatas_mulli_subfic_andi_xoris() {
+        let mulli = (7 << 26) | (5 << 21) | (3 << 16) | (-2i16 as u16 as u32);
+        assert_eq!(exec(mulli, &[(3, 3)]).gpr[5] as i64, -6);
+        let subfic = (8 << 26) | (5 << 21) | (3 << 16) | 10;
+        assert_eq!(exec(subfic, &[(3, 4)]).gpr[5], 6);
+        // andi. r5, r3, 0x0f com r3 = 0xff => 0x0f, GT em CR0
+        let andi = (28 << 26) | (3 << 21) | (5 << 16) | 0x0f;
+        let ppu = exec(andi, &[(3, 0xff)]);
+        assert_eq!(ppu.gpr[5], 0x0f);
+        assert!(ppu.cr_bit(1));
+        let xoris = (27 << 26) | (3 << 21) | (5 << 16) | 0x0001;
+        assert_eq!(exec(xoris, &[(3, 0)]).gpr[5], 0x10000);
     }
 
     #[test]
