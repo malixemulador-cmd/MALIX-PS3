@@ -274,7 +274,7 @@ impl Machine {
             let number = self.ppu.gpr[0];
             let mut args = [0u64; 8];
             args.copy_from_slice(&self.ppu.gpr[3..11]);
-            self.ppu.gpr[3] = self.lv2.dispatch(number, args, &self.ppu_mem);
+            self.ppu.gpr[3] = self.lv2.dispatch(number, args, &mut self.ppu_mem);
         }
         if let Some(addr) = self.ppu_mem.oob.take() {
             return Err(MachineError::MemoryFault(addr));
