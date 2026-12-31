@@ -863,7 +863,7 @@ class LibraryActivity : ComponentActivity() {
     private fun LinearLayout.adicionarAvancado() {
         val prefs = PreferenciasAvancadasUi(this@LibraryActivity)
 
-        val aviso = LinearLayout(this).apply {
+        val aviso = LinearLayout(this@LibraryActivity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(14))
             background = GradientDrawable().apply {
