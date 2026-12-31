@@ -6,6 +6,8 @@
 
 use malix_ppu::Memory;
 
+pub mod heap;
+
 /// Chamada de sistema que devolve o PID do processo. (a confirmar)
 pub const SYS_PROCESS_GETPID: u64 = 1;
 /// Chamada de sistema que encerra o processo. (a confirmar)
