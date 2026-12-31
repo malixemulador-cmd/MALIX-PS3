@@ -17,6 +17,7 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -443,19 +444,118 @@ class LibraryActivity : ComponentActivity() {
         }
     }
 
-    /** Mapeamento dos botões, inversão dos analógicos e zona morta. */
+    /** Editor interativo do comando virtual, além do remapeamento do comando físico. */
     private fun LinearLayout.adicionarControles() {
-        // Imagem do controle em tamanho grande, com o botão em edição aceso em âmbar.
+        addView(texto("Controlos virtuais", 17f, COR_TEXTO, negrito = true))
         addView(
-            PadDiagram(this@LibraryActivity).apply { destaque = aguardandoBit ?: 0 },
-            LinearLayout.LayoutParams(MATCH, dp(320)).apply { bottomMargin = dp(14) },
+            texto(
+                "Arraste cada elemento para o posicionamento desejado. Toque num controlo para o selecionar e ajustar o tamanho.",
+                13f,
+                COR_TEXTO_FRACO,
+            ).apply { setPadding(0, dp(4), 0, dp(10)) },
         )
-        addView(texto("Botões", 15f, COR_TEXTO_FRACO, negrito = true).apply { setPadding(0, 0, 0, dp(8)) })
+
+        val selecionado = texto("Selecione um controlo no painel", 13f, COR_ACENTO, negrito = true).apply {
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        val editor = TouchPadView(this@LibraryActivity).apply {
+            modoEdicao = true
+            opacidade = ajustes.opacidadeControles
+            zonaMorta = ajustes.zonaMorta / 100f
+            inverterEixos = booleanArrayOf(
+                ajustes.inverter("esq_x"),
+                ajustes.inverter("esq_y"),
+                ajustes.inverter("dir_x"),
+                ajustes.inverter("dir_y"),
+            )
+            definirControles(ajustes.layoutControlesToque())
+            onLayoutAlterado = { ajustes.salvarLayoutControlesToque(it) }
+            onSelecaoAlterada = { item ->
+                selecionado.text = if (item == null) {
+                    "Nenhum controlo selecionado"
+                } else {
+                    "Selecionado: ${item.nome} · ${(item.escala * 100).toInt()}%"
+                }
+            }
+        }
+        editor.controleSelecionado()?.let { selecionado.text = "Selecionado: ${it.nome} · ${(it.escala * 100).toInt()}%" }
+        addView(
+            editor,
+            LinearLayout.LayoutParams(MATCH, dp(224)).apply { bottomMargin = dp(4) },
+        )
+        addView(selecionado)
+
+        val linhaTamanho = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(
+                botao("−  Diminuir") {
+                    editor.alterarTamanhoSelecionado(-0.10f)
+                    editor.controleSelecionado()?.let { selecionado.text = "Selecionado: ${it.nome} · ${(it.escala * 100).toInt()}%" }
+                },
+                LinearLayout.LayoutParams(0, WRAP, 1f).apply { rightMargin = dp(6) },
+            )
+            addView(
+                botao("+  Aumentar", primario = true) {
+                    editor.alterarTamanhoSelecionado(0.10f)
+                    editor.controleSelecionado()?.let { selecionado.text = "Selecionado: ${it.nome} · ${(it.escala * 100).toInt()}%" }
+                },
+                LinearLayout.LayoutParams(0, WRAP, 1f).apply { leftMargin = dp(6) },
+            )
+        }
+        addView(linhaTamanho, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(12) })
+
+        addView(
+            linhaOpcao(
+                "Mostrar controlos no jogo",
+                "Ativa ou oculta o comando virtual durante a emulação",
+                if (ajustes.controlesVirtuaisAtivos) "Ligado" else "Desligado",
+                grande = true,
+            ) {
+                ajustes.controlesVirtuaisAtivos = !ajustes.controlesVirtuaisAtivos
+                atualizarPainel()
+            },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(10) },
+        )
+
+        val rotuloOpacidade = texto("Opacidade dos controlos · ${ajustes.opacidadeControles}%", 14f, COR_TEXTO, negrito = true)
+        addView(rotuloOpacidade)
+        addView(
+            SeekBar(this).apply {
+                max = 80
+                progress = ajustes.opacidadeControles - 20
+                progressTintList = android.content.res.ColorStateList.valueOf(COR_ACENTO)
+                thumbTintList = android.content.res.ColorStateList.valueOf(COR_ACENTO)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                        if (fromUser) {
+                            val valor = progress + 20
+                            ajustes.opacidadeControles = valor
+                            editor.opacidade = valor
+                            rotuloOpacidade.text = "Opacidade dos controlos · $valor%"
+                        }
+                    }
+                    override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                    override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+                })
+            },
+            LinearLayout.LayoutParams(MATCH, dp(48)).apply { bottomMargin = dp(6) },
+        )
+        addView(
+            botao("Restaurar disposição dos controlos virtuais") { editor.restaurarDisposicao() },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(18) },
+        )
+
+        addView(texto("Comando físico", 17f, COR_TEXTO, negrito = true).apply { setPadding(0, dp(6), 0, dp(4)) })
+        addView(texto("Toque num botão e pressione a tecla física que deseja associar.", 13f, COR_TEXTO_FRACO).apply {
+            setPadding(0, 0, 0, dp(10))
+        })
         val mapa = ajustes.mapaTeclas()
         PadInput.BOTOES.forEach { item ->
-            addView(linhaBotao(item, mapa[item.bit] ?: 0), LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(10) })
+            addView(linhaBotao(item, mapa[item.bit] ?: 0), LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(8) })
         }
-        addView(texto("Analógicos", 15f, COR_TEXTO_FRACO, negrito = true).apply { setPadding(0, dp(16), 0, dp(8)) })
+
+        addView(texto("Analógicos físicos", 15f, COR_TEXTO_FRACO, negrito = true).apply { setPadding(0, dp(16), 0, dp(8)) })
         listOf(
             Triple("esq_x", "Esquerdo · horizontal", "Inverte o sentido do analógico esquerdo na horizontal"),
             Triple("esq_y", "Esquerdo · vertical", "Inverte o sentido do analógico esquerdo na vertical"),
@@ -484,7 +584,7 @@ class LibraryActivity : ComponentActivity() {
             LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(16) },
         )
         addView(
-            botao("Restaurar controles padrão") {
+            botao("Restaurar todos os controlos padrão") {
                 ajustes.restaurarControles()
                 aguardandoBit = null
                 atualizarPainel()

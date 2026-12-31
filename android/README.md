@@ -2,7 +2,9 @@
 
 Interface em Kotlin. O núcleo é a biblioteca Rust `malix-android-bridge`, chamada pela camada JNI em `app/src/main/cpp/jni_bridge.c`.
 
-**Estado:** fontes escritos, ainda não compilados. O build exige o NDK e o target Android.
+**Estado:** fontes Android em desenvolvimento, ainda sem validação num build completo neste ambiente. O build exige o NDK e o target Android.
+
+A área **Ajustes → Controles** inclui um editor do comando virtual. Arraste os botões/analógicos no painel de pré-visualização, selecione um elemento e use **Diminuir/Aumentar** para redimensionar. A opacidade, a ativação dos controlos no jogo e a disposição ficam guardadas localmente. Durante o jogo, os controlos virtuais enviam os mesmos bits e eixos usados pelo mapeamento físico.
 
 ## Build pelo GitHub Actions (recomendado)
 

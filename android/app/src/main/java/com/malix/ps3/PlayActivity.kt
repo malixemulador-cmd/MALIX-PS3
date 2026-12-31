@@ -21,8 +21,8 @@ import androidx.activity.ComponentActivity
 /**
  * Tela de jogo: roda o núcleo em uma thread de fundo e mostra o quadro da GPU.
  *
- * Toda chamada ao núcleo acontece na thread de fundo. A entrada do controle chega na thread
- * de UI e é guardada em campos voláteis, que a thread de fundo lê a cada lote de rodadas.
+ * Toda chamada ao núcleo acontece na thread de fundo. A entrada dos controlos físicos e
+ * virtuais chega na thread de UI e é guardada em campos voláteis, lidos a cada lote de rodadas.
  *
  * Os ajustes (resolução, memória, perfil de velocidade, suavização e escala) são lidos ao
  * abrir a tela e mudam só o que o app pede ao núcleo e como exibe o quadro; a lógica do
@@ -36,7 +36,10 @@ class PlayActivity : ComponentActivity() {
 
     @Volatile private var botoesTeclas = 0
     @Volatile private var botoesHat = 0
+    @Volatile private var botoesToque = 0
     @Volatile private var analogicos = PadInput.empacotar(128, 128, 128, 128)
+    @Volatile private var analogicosToque = PadInput.empacotar(128, 128, 128, 128)
+    @Volatile private var analogicosToqueAtivos = false
 
     private lateinit var imagem: ImageView
     private var zonaMorta = 0.1f
@@ -97,11 +100,28 @@ class PlayActivity : ComponentActivity() {
             setOnClickListener { finish() }
         }
 
-        setContentView(FrameLayout(this).apply {
+        val raiz = FrameLayout(this).apply {
             addView(imagem, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            if (ajustes.controlesVirtuaisAtivos) {
+                addView(
+                    TouchPadView(this@PlayActivity).apply {
+                        opacidade = ajustes.opacidadeControles
+                        zonaMorta = ajustes.zonaMorta / 100f
+                        inverterEixos = invertidos.copyOf()
+                        definirControles(ajustes.layoutControlesToque())
+                        onInputChanged = { botoes, eixos, eixosAtivos ->
+                            botoesToque = botoes
+                            analogicosToque = eixos
+                            analogicosToqueAtivos = eixosAtivos
+                        }
+                    },
+                    FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+                )
+            }
             addView(status, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(28, 28, 28, 28) })
             addView(sair, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(28, 28, 28, 28) })
-        })
+        }
+        setContentView(raiz)
 
         val uri = intent.getStringExtra(EXTRA_URI)?.let(Uri::parse)
         val nome = intent.getStringExtra(EXTRA_NOME) ?: "jogo"
@@ -145,7 +165,9 @@ class PlayActivity : ComponentActivity() {
                 var janela = System.nanoTime()
                 var ultimoStatus = 0L
                 while (rodando) {
-                    MalixNative.setPad(handle, botoesTeclas or botoesHat, analogicos)
+                    val botoesCombinados = botoesTeclas or botoesHat or botoesToque
+                    val eixosAtuais = if (analogicosToqueAtivos) analogicosToque else analogicos
+                    MalixNative.setPad(handle, botoesCombinados, eixosAtuais)
                     val code = MalixNative.run(handle, lote)
                     if (code != MalixNative.OK) {
                         mostrar("$nome parou: ${descreverErro(code)}.")

@@ -36,12 +36,12 @@ Os números de `docs/BENCHMARKS.md` são do host de desenvolvimento, não de um 
 
 A aba **Ajustes** guarda preferências reais em `SharedPreferences` (`Ajustes.kt`):
 
-- **Controles**: mapa de teclas, inversão dos analógicos, zona morta e desenho grande do controle (`PadDiagram.kt`).
+- **Controles**: editor tátil do comando virtual (arrastar, redimensionar e ajustar opacidade), direcional, dois analógicos, gatilhos e botões de ação; também mantém remapeamento do comando físico, inversão dos analógicos e zona morta.
 - **Gráficos e vídeo**: resolução do quadro (480×272 a 1920×1080), suavização bilinear, escala e contador de quadros.
 - **Áudio**: volume, mudo, canais e buffer — guardados para quando o núcleo tiver saída de som.
 - **Desempenho**: perfis de velocidade (Econômico, Equilibrado, Rápido, Extremo), otimização extrema, lote de rodadas, pausa entre lotes e memória da máquina.
 
-Resolução, memória, perfil e exibição são lidos pela `PlayActivity` ao abrir o jogo. O núcleo em Rust, a ponte JNI e a lógica de emulação não mudam.
+Resolução, memória, perfil e exibição são lidos pela `PlayActivity` ao abrir o jogo. O layout dos controlos tácteis é guardado em `SharedPreferences` e aplicado também na `PlayActivity`; a entrada virtual é convertida para o mesmo formato de botões/eixos do `PadInput`. O núcleo em Rust e a ponte JNI não foram alterados.
 
 ## Licença
 

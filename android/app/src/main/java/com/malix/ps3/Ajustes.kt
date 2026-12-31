@@ -44,17 +44,54 @@ class Ajustes(context: Context) {
 
     fun definirTecla(bit: Int, keyCode: Int) = prefs.edit().putInt("tecla_$bit", keyCode).apply()
 
+    /** Controlos virtuais desenhados sobre a imagem do jogo. */
+    var controlesVirtuaisAtivos: Boolean
+        get() = prefs.getBoolean("controles_virtuais_ativos", true)
+        set(valor) = prefs.edit().putBoolean("controles_virtuais_ativos", valor).apply()
+
+    /** Opacidade dos controlos virtuais, em percentagem. */
+    var opacidadeControles: Int
+        get() = prefs.getInt("opacidade_controles", 76).coerceIn(20, 100)
+        set(valor) = prefs.edit().putInt("opacidade_controles", valor.coerceIn(20, 100)).apply()
+
+    /** Disposição guardada em coordenadas relativas, para acompanhar mudanças de ecrã. */
+    fun layoutControlesToque(): List<ControleToque> = LayoutPadraoToque.controles.map { padrao ->
+        padrao.copy(
+            x = prefs.getFloat("toque_${padrao.id}_x", padrao.x).coerceIn(0.035f, 0.965f),
+            y = prefs.getFloat("toque_${padrao.id}_y", padrao.y).coerceIn(0.07f, 0.94f),
+            escala = prefs.getFloat("toque_${padrao.id}_escala", padrao.escala).coerceIn(0.65f, 1.65f),
+        )
+    }
+
+    fun salvarLayoutControlesToque(controles: List<ControleToque>) {
+        val editor = prefs.edit()
+        controles.forEach { item ->
+            editor.putFloat("toque_${item.id}_x", item.x.coerceIn(0.035f, 0.965f))
+            editor.putFloat("toque_${item.id}_y", item.y.coerceIn(0.07f, 0.94f))
+            editor.putFloat("toque_${item.id}_escala", item.escala.coerceIn(0.65f, 1.65f))
+        }
+        editor.apply()
+    }
+
     /** Inversão de um eixo: esq_x, esq_y, dir_x ou dir_y. */
     fun inverter(eixo: String): Boolean = prefs.getBoolean("inv_$eixo", false)
 
     fun definirInverter(eixo: String, valor: Boolean) = prefs.edit().putBoolean("inv_$eixo", valor).apply()
 
-    /** Volta teclas, inversões e zona morta ao padrão. */
+    /** Volta o comando físico e virtual, as inversões e a zona morta ao padrão. */
     fun restaurarControles() {
         val editor = prefs.edit()
         PadInput.BOTOES.forEach { editor.remove("tecla_${it.bit}") }
         listOf("esq_x", "esq_y", "dir_x", "dir_y").forEach { editor.remove("inv_$it") }
-        editor.remove("zona_morta").apply()
+        LayoutPadraoToque.controles.forEach { item ->
+            editor.remove("toque_${item.id}_x")
+            editor.remove("toque_${item.id}_y")
+            editor.remove("toque_${item.id}_escala")
+        }
+        editor.remove("zona_morta")
+            .remove("opacidade_controles")
+            .putBoolean("controles_virtuais_ativos", true)
+            .apply()
     }
 
     // ---- Gráficos e vídeo -------------------------------------------------
