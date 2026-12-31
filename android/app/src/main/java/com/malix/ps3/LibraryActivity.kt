@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.text.format.DateFormat
 import android.view.Gravity
 import android.view.View
+import android.view.WindowManager
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -19,6 +20,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -70,6 +72,10 @@ class LibraryActivity : ComponentActivity() {
     private val itensMenu = mutableListOf<Pair<String, TextView>>()
     private var secaoAtiva = "Iniciar Jogo"
     private var jogoSelecionado: GameLibrary.Jogo? = null
+    /** Área aberta dentro de Configurações (null = lista de áreas). */
+    private var subtela: String? = null
+    private lateinit var topoView: View
+    private lateinit var baseView: View
 
     private val escolherPasta = registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree(),
@@ -85,8 +91,16 @@ class LibraryActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         biblioteca = GameLibrary(this)
 
-        // Tela cheia: esconde as barras do sistema.
+        // Tela inteira: o conteúdo vai até as bordas e por trás da câmera; os elementos
+        // de topo e de base recebem recuo do recorte da tela.
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         WindowInsetsControllerCompat(window, window.decorView)
             .hide(WindowInsetsCompat.Type.systemBars())
 
@@ -94,12 +108,27 @@ class LibraryActivity : ComponentActivity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(COR_FUNDO)
         }
-        raiz.addView(montarTopo(), LinearLayout.LayoutParams(MATCH, WRAP))
+        topoView = montarTopo()
+        baseView = montarBase()
+        raiz.addView(topoView, LinearLayout.LayoutParams(MATCH, WRAP))
         raiz.addView(montarMeio(), LinearLayout.LayoutParams(MATCH, 0, 1f))
-        raiz.addView(montarBase(), LinearLayout.LayoutParams(MATCH, WRAP))
+        raiz.addView(baseView, LinearLayout.LayoutParams(MATCH, WRAP))
         setContentView(raiz)
+        ViewCompat.setOnApplyWindowInsetsListener(raiz) { _, insets ->
+            val recorte = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            topoView.setPadding(dp(20) + recorte.left, dp(12) + recorte.top, dp(20) + recorte.right, dp(12))
+            baseView.setPadding(dp(20) + recorte.left, dp(8), dp(20) + recorte.right, dp(8) + recorte.bottom)
+            insets
+        }
 
         selecionarSecao("Iniciar Jogo")
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            WindowInsetsControllerCompat(window, window.decorView).hide(WindowInsetsCompat.Type.systemBars())
+        }
     }
 
     override fun onResume() {
@@ -124,7 +153,7 @@ class LibraryActivity : ComponentActivity() {
         addView(texto("   ⚙", 22f, Color.WHITE).apply {
             isFocusable = true
             isClickable = true
-            setOnClickListener { emBreve("Configurações") }
+            setOnClickListener { selecionarSecao("Configurações") }
         })
     }
 
@@ -141,13 +170,10 @@ class LibraryActivity : ComponentActivity() {
             setPadding(0, dp(12), 0, dp(12))
             setBackgroundColor(COR_MENU)
         }
-        listOf(
-            "Iniciar Jogo", "Configurações do Jogo", "Controles",
-            "Gráficos", "Áudio", "Trapaças", "Sobre",
-        ).forEach { coluna.addView(itemMenu(it)) }
+        listOf("Iniciar Jogo", "Configurações", "Sobre").forEach { coluna.addView(itemMenu(it)) }
         coluna.addView(View(this).apply { setBackgroundColor(COR_TEXTO_FRACO) },
             LinearLayout.LayoutParams(MATCH, dp(1)).apply { setMargins(dp(20), dp(12), dp(20), dp(12)) })
-        listOf("Voltar ao Início", "Escolher pasta", "Depuração", "Sair do Orquestrador")
+        listOf("Escolher pasta", "Depuração", "Sair do Orquestrador")
             .forEach { coluna.addView(itemMenu(it)) }
         return ScrollView(this).apply {
             setBackgroundColor(COR_MENU)
@@ -190,6 +216,7 @@ class LibraryActivity : ComponentActivity() {
 
     private fun selecionarSecao(nome: String) {
         secaoAtiva = nome
+        subtela = null
         itensMenu.forEach { (rotulo, view) ->
             val ativo = rotulo == nome
             view.setBackgroundColor(if (ativo) COR_DESTAQUE else Color.TRANSPARENT)
@@ -204,6 +231,7 @@ class LibraryActivity : ComponentActivity() {
         val conteudo = when (secaoAtiva) {
             "Iniciar Jogo" -> telaJogo()
             "Sobre" -> telaSobre()
+            "Configurações" -> subtela?.let { telaSubtela(it) } ?: telaConfiguracoes()
             else -> telaEmBreve(secaoAtiva)
         }
         painel.addView(conteudo, FrameLayout.LayoutParams(MATCH, MATCH))
@@ -324,6 +352,80 @@ class LibraryActivity : ComponentActivity() {
             16f,
             COR_TEXTO_FRACO,
         ).apply { setPadding(0, dp(12), 0, 0) })
+    }
+
+    /** Lista de áreas de configuração, em cartões próprios do MALIX. */
+    private fun telaConfiguracoes(): View {
+        val opcoes = listOf(
+            "Controles" to "Botões e analógicos do pad",
+            "Gráficos" to "Resolução e filtros de imagem",
+            "Áudio" to "Volume e saída de som",
+            "Trapaças" to "Códigos e modificações de jogo",
+            "Opções do jogo" to "Ajustes individuais de cada título",
+        )
+        val coluna = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(32), dp(24), dp(32), dp(24))
+        }
+        coluna.addView(texto("Configurações", 26f, Color.WHITE, negrito = true))
+        coluna.addView(texto("Escolha uma área para ajustar.", 15f, COR_TEXTO_FRACO).apply {
+            setPadding(0, dp(4), 0, dp(20))
+        })
+        opcoes.chunked(2).forEach { par ->
+            coluna.addView(
+                LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    par.forEach { (nome, descricao) ->
+                        addView(
+                            cartaoConfig(nome, descricao),
+                            LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(0, 0, dp(12), dp(12)) },
+                        )
+                    }
+                },
+                LinearLayout.LayoutParams(MATCH, WRAP),
+            )
+        }
+        return ScrollView(this).apply { addView(coluna) }
+    }
+
+    private fun cartaoConfig(nome: String, descricao: String): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(18), dp(18), dp(18), dp(18))
+        isFocusable = true
+        isClickable = true
+        background = GradientDrawable().apply {
+            cornerRadius = dp(14).toFloat()
+            setColor(COR_CARTAO)
+        }
+        setOnClickListener {
+            subtela = nome
+            atualizarPainel()
+        }
+        addView(
+            View(this@LibraryActivity).apply {
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(3).toFloat()
+                    setColor(corDoNome(nome))
+                }
+            },
+            LinearLayout.LayoutParams(dp(36), dp(6)).apply { bottomMargin = dp(14) },
+        )
+        addView(texto(nome, 17f, Color.WHITE, negrito = true))
+        addView(texto(descricao, 13f, COR_TEXTO_FRACO).apply { setPadding(0, dp(4), 0, 0) })
+    }
+
+    private fun telaSubtela(nome: String): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(32), dp(24), dp(32), dp(24))
+        addView(
+            botao("‹  Configurações") {
+                subtela = null
+                atualizarPainel()
+            },
+            LinearLayout.LayoutParams(WRAP, WRAP),
+        )
+        addView(texto(nome, 26f, Color.WHITE, negrito = true).apply { setPadding(0, dp(20), 0, 0) })
+        addView(texto("Não implementada ainda.", 18f, COR_TEXTO_FRACO).apply { setPadding(0, dp(12), 0, 0) })
     }
 
     private fun telaEmBreve(nome: String): View = LinearLayout(this).apply {
