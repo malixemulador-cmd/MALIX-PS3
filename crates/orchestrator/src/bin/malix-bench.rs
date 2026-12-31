@@ -88,6 +88,32 @@ fn programa_espalhado() -> Vec<u32> {
     p
 }
 
+/// Contadores determinísticos de uma execução. Não dependem do tempo, por isso servem de
+/// teste de regressão: o `malix-bench` imprime os tempos, e os testes travam estes números.
+#[derive(Debug, PartialEq, Eq)]
+struct Contagens {
+    rodadas: u64,
+    pixels: u64,
+    quadros: u64,
+    comandos_gpu: u64,
+}
+
+/// Carrega o programa no endereço 0 e roda `rounds` rodadas.
+fn executar(program: &[u32], rounds: u64) -> Result<(Contagens, Machine), String> {
+    let mut m = Machine::new(0, 8192, Gpu::default());
+    for (i, w) in program.iter().enumerate() {
+        m.ppu_mem.write_u32(4 * i as u64, *w);
+    }
+    m.run(rounds as usize).map_err(|e| format!("erro na rodada: {e:?}"))?;
+    let c = Contagens {
+        rodadas: m.stats().rounds,
+        pixels: m.gpu.pixels_written(),
+        quadros: m.gpu.presented_frames(),
+        comandos_gpu: m.stats().gpu_commands,
+    };
+    Ok((c, m))
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let rounds: u64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(20_000);
@@ -101,16 +127,14 @@ fn main() {
         }
     };
 
-    let mut m = Machine::new(0, 8192, Gpu::default());
-    for (i, w) in program.iter().enumerate() {
-        m.ppu_mem.write_u32(4 * i as u64, *w);
-    }
-
     let start = Instant::now();
-    if let Err(e) = m.run(rounds as usize) {
-        eprintln!("erro na rodada: {e:?}");
-        std::process::exit(1);
-    }
+    let (_, m) = match executar(&program, rounds) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    };
     let wall = start.elapsed();
 
     let s = m.stats();
@@ -123,4 +147,37 @@ fn main() {
     println!("gpu comandos       {} ({:.1} ns/rodada)", s.gpu_commands, per(s.gpu_nanos));
     println!("pixels escritos    {}", m.gpu.pixels_written());
     println!("quadros            {}", m.gpu.presented_frames());
+}
+
+#[cfg(test)]
+mod testes_de_regressao {
+    use super::*;
+
+    // Valores de 2000 rodadas, travados pelo código atual. Se mudarem de propósito
+    // (comportamento novo da GPU ou do escalonador), atualize aqui e em docs/BENCHMARKS.md.
+
+    #[test]
+    fn modo_uno_contagens_estaveis() {
+        let (c, _) = executar(&programa_uno(), 2000).unwrap();
+        assert_eq!(
+            c,
+            Contagens { rodadas: 2000, pixels: 62_899_200, quadros: 133, comandos_gpu: 400 }
+        );
+    }
+
+    #[test]
+    fn modo_espalhado_contagens_estaveis() {
+        let (c, _) = executar(&programa_espalhado(), 2000).unwrap();
+        assert_eq!(
+            c,
+            Contagens { rodadas: 2000, pixels: 2_161_064, quadros: 26, comandos_gpu: 319 }
+        );
+    }
+
+    #[test]
+    fn execucao_e_deterministica() {
+        let a = executar(&programa_espalhado(), 500).unwrap().0;
+        let b = executar(&programa_espalhado(), 500).unwrap().0;
+        assert_eq!(a, b);
+    }
 }
