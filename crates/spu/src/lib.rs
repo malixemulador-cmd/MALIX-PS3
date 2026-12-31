@@ -193,6 +193,24 @@ impl Spu {
             // bi rA: desvio indireto para o endereço em rA (alinhado a 4) (a confirmar)
             self.pc = self.regs[ra][0] & !3;
             return Ok(Step::Executed);
+        } else if op11 == 0x3c0 {
+            // ceq rT, rA, rB: palavras iguais viram todos os bits em 1 (a confirmar)
+            let (x, y) = (self.regs[ra], self.regs[rb]);
+            self.regs[rt] = std::array::from_fn(|i| if x[i] == y[i] { u32::MAX } else { 0 });
+        } else if op11 == 0x240 {
+            // cgt rT, rA, rB: comparação com sinal, palavra a palavra (a confirmar)
+            let (x, y) = (self.regs[ra], self.regs[rb]);
+            self.regs[rt] = std::array::from_fn(|i| if (x[i] as i32) > (y[i] as i32) { u32::MAX } else { 0 });
+        } else if op8 == 0x7c {
+            // ceqi rT, rA, I10 (a confirmar)
+            let x = self.regs[ra];
+            let v = i10 as u32;
+            self.regs[rt] = std::array::from_fn(|i| if x[i] == v { u32::MAX } else { 0 });
+        } else if op8 == 0x4c {
+            // cgti rT, rA, I10: comparação com sinal contra imediato (a confirmar)
+            let x = self.regs[ra];
+            let v = i10;
+            self.regs[rt] = std::array::from_fn(|i| if (x[i] as i32) > v { u32::MAX } else { 0 });
         } else if op8 == 0x34 {
             // lqd rT, I10(rA): carrega quadword; deslocamento escalado por 16
             let ea = self.regs[ra][0].wrapping_add((i10 << 4) as u32);
@@ -301,6 +319,10 @@ mod tests {
         );
     }
 
+    fn ri10(op8: u32, rt: u32, ra: u32, imm: i16) -> u32 {
+        (op8 << 24) | (((imm as u16 as u32) & 0x3ff) << 14) | (ra << 7) | rt
+    }
+
     fn rr(op11: u32, rt: u32, ra: u32, rb: u32) -> u32 {
         (op11 << 21) | (rb << 14) | (ra << 7) | rt
     }
@@ -382,6 +404,23 @@ mod tests {
         spu.regs[5] = [0x100, 0, 0, 0];
         spu.step().unwrap();
         assert_eq!(spu.pc, 0x100);
+    }
+
+    #[test]
+    fn comparacoes_produzem_mascaras_por_palavra() {
+        let mut spu = Spu::new(0);
+        put(
+            &mut spu,
+            0,
+            &[il(1, 5), il(2, 5), il(3, 9), rr(0x3c0, 4, 1, 2), rr(0x240, 5, 3, 1), ri10(0x7c, 6, 1, 5), ri10(0x4c, 7, 1, 4)],
+        );
+        for _ in 0..7 {
+            spu.step().unwrap();
+        }
+        assert_eq!(spu.regs[4], [u32::MAX; 4]); // 5 == 5
+        assert_eq!(spu.regs[5], [u32::MAX; 4]); // 9 > 5
+        assert_eq!(spu.regs[6], [u32::MAX; 4]); // 5 == 5 (imediato)
+        assert_eq!(spu.regs[7], [u32::MAX; 4]); // 5 > 4 (imediato)
     }
 
     #[test]
