@@ -155,7 +155,22 @@ class LibraryActivity : ComponentActivity() {
             }
         })
 
-        selecionarAba("Jogos")
+        val salvo = savedInstanceState
+        selecionarAba(salvo?.getString("aba") ?: "Jogos")
+        salvo?.let {
+            pagina = it.getString("pagina")
+            detalhe = it.getString("detalhe")?.let { u ->
+                biblioteca.listar().firstOrNull { j -> j.uri.toString() == u }
+            }
+            atualizarPainel()
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("aba", aba)
+        outState.putString("pagina", pagina)
+        outState.putString("detalhe", detalhe?.uri?.toString())
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -236,8 +251,18 @@ class LibraryActivity : ComponentActivity() {
         atualizarPainel()
     }
 
+    /** Tela mostrada agora; se for a mesma depois de um toque, a rolagem é mantida. */
+    private var chaveTela = ""
+
     private fun atualizarPainel() {
         if (!::painel.isInitialized) return
+        val chave = "$aba|${detalhe?.uri}|$pagina"
+        val rolagem = if (chave == chaveTela) {
+            (painel.getChildAt(0) as? ScrollView)?.scrollY ?: 0
+        } else {
+            0
+        }
+        chaveTela = chave
         painel.removeAllViews()
         val conteudo = when (aba) {
             "Jogos" -> detalhe?.let { telaDetalhe(it) } ?: telaJogos()
@@ -245,6 +270,9 @@ class LibraryActivity : ComponentActivity() {
             else -> telaSobre()
         }
         painel.addView(conteudo, FrameLayout.LayoutParams(MATCH, MATCH))
+        if (rolagem > 0 && conteudo is ScrollView) {
+            conteudo.post { conteudo.scrollTo(0, rolagem) }
+        }
     }
 
     // ---- Jogos -----------------------------------------------------------
