@@ -435,6 +435,7 @@ class LibraryActivity : ComponentActivity() {
                         "Gráficos e vídeo" to "Resolução, suavização, escala e contador de quadros",
                         "Áudio" to "Volume, canais e buffer",
                         "Desempenho" to "Perfil de velocidade, otimização extrema e memória",
+                        "Avançado" to "CPU, gráficos, limite de quadros e diagnóstico experimental",
                     ).forEach { (nome, descricao) ->
                         addView(
                             linhaMenu(nome, descricao) {
@@ -465,6 +466,7 @@ class LibraryActivity : ComponentActivity() {
                         "Gráficos e vídeo" -> adicionarGraficos()
                         "Áudio" -> adicionarAudio()
                         "Desempenho" -> adicionarDesempenho()
+                        "Avançado" -> adicionarAvancado()
                         else -> addView(texto("Não implementada ainda.", 16f, COR_TEXTO_FRACO))
                     }
                 }
@@ -475,6 +477,12 @@ class LibraryActivity : ComponentActivity() {
     /** Editor interativo do comando virtual, além do remapeamento do comando físico. */
     private fun LinearLayout.adicionarControles() {
         addView(texto("Controlos virtuais", 17f, COR_TEXTO, negrito = true))
+        addView(
+            botao("Abrir editor em ecrã completo", primario = true) {
+                startActivity(Intent(this@LibraryActivity, ControlEditorActivity::class.java))
+            },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(10) },
+        )
         addView(
             texto(
                 "Arraste cada elemento para o posicionamento desejado. Toque num controlo para o selecionar e ajustar o tamanho.",
@@ -845,6 +853,95 @@ class LibraryActivity : ComponentActivity() {
         addView(
             botao("Restaurar desempenho padrão") {
                 ajustes.restaurarDesempenho()
+                atualizarPainel()
+            },
+            LinearLayout.LayoutParams(MATCH, WRAP),
+        )
+    }
+
+    /** Opções avançadas em modo de preparação: guardam escolhas na interface, sem alterar Rust/JNI. */
+    private fun LinearLayout.adicionarAvancado() {
+        val prefs = PreferenciasAvancadasUi(this@LibraryActivity)
+
+        val aviso = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.rgb(12, 38, 64))
+                setStroke(dp(1), Color.rgb(26, 121, 205))
+            }
+            addView(texto("CONFIGURAÇÕES AVANÇADAS", 12f, COR_ACENTO, negrito = true))
+            addView(texto(
+                "Pré-configuração da interface. As opções abaixo ainda não são aplicadas ao núcleo de emulação.",
+                13f,
+                COR_TEXTO,
+            ).apply { setPadding(0, dp(5), 0, 0) })
+        }
+        addView(aviso, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(14) })
+
+        addView(texto("CPU · DESENVOLVIMENTO", 12f, COR_ACENTO, negrito = true).apply {
+            setPadding(dp(2), dp(4), 0, dp(8))
+        })
+        addView(
+            linhaOpcao("Descodificador PPU", "Opção de preparação para o processador principal", prefs.ppuDecoder) {
+                prefs.ppuDecoder = proximoItem(prefs.ppuDecoder, listOf("LLVM (futuro)", "Interpretador (futuro)"))
+                atualizarPainel()
+            },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(8) },
+        )
+        addView(
+            linhaOpcao("Descodificador SPU", "Opção de preparação para os processadores auxiliares", prefs.spuDecoder) {
+                prefs.spuDecoder = proximoItem(prefs.spuDecoder, listOf("LLVM (futuro)", "Interpretador (futuro)"))
+                atualizarPainel()
+            },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(14) },
+        )
+
+        addView(texto("GRÁFICOS · DESENVOLVIMENTO", 12f, COR_ACENTO, negrito = true).apply {
+            setPadding(dp(2), dp(4), 0, dp(8))
+        })
+        addView(
+            linhaOpcao("Renderizador RSX", "Seleção visual do futuro renderizador gráfico", prefs.rsxRenderer) {
+                prefs.rsxRenderer = proximoItem(prefs.rsxRenderer, listOf("Vulkan (futuro)", "OpenGL (futuro)"))
+                atualizarPainel()
+            },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(8) },
+        )
+        addView(
+            linhaOpcao("Limite de quadros", "Preferência guardada para uma futura gestão de FPS", prefs.limiteQuadros) {
+                prefs.limiteQuadros = proximoItem(prefs.limiteQuadros, listOf("30 FPS", "60 FPS", "Ilimitado"))
+                atualizarPainel()
+            },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(8) },
+        )
+        addView(
+            linhaOpcao("Cache de shaders", "Preferência visual para a futura camada gráfica", if (prefs.cacheShaders) "Ligada" else "Desligada") {
+                prefs.cacheShaders = !prefs.cacheShaders
+                atualizarPainel()
+            },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(14) },
+        )
+
+        addView(texto("DIAGNÓSTICO", 12f, COR_ACENTO, negrito = true).apply {
+            setPadding(dp(2), dp(4), 0, dp(8))
+        })
+        addView(
+            linhaOpcao("Painel de diagnóstico detalhado", "Preparação visual para FPS, tempo por quadro e registos", if (prefs.diagnosticoDetalhado) "Ligado" else "Desligado") {
+                prefs.diagnosticoDetalhado = !prefs.diagnosticoDetalhado
+                atualizarPainel()
+            },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(14) },
+        )
+        addView(
+            botao("Restaurar opções avançadas") {
+                val padrao = PreferenciasAvancadasUi(this@LibraryActivity)
+                padrao.ppuDecoder = "LLVM (futuro)"
+                padrao.spuDecoder = "LLVM (futuro)"
+                padrao.rsxRenderer = "Vulkan (futuro)"
+                padrao.limiteQuadros = "30 FPS"
+                padrao.cacheShaders = true
+                padrao.diagnosticoDetalhado = false
                 atualizarPainel()
             },
             LinearLayout.LayoutParams(MATCH, WRAP),

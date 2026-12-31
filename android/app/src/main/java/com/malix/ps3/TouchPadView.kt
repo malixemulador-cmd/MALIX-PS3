@@ -104,6 +104,25 @@ class TouchPadView(context: Context) : View(context) {
 
     fun controleSelecionado(): ControleToque? = controles.firstOrNull { it.id == selecionadoId }
 
+    /** Seleciona um controlo pelo identificador, usado pelos atalhos do editor. */
+    fun selecionarControle(id: String) {
+        if (controles.none { it.id == id }) return
+        selecionadoId = id
+        onSelecaoAlterada?.invoke(controleSelecionado())
+        invalidate()
+    }
+
+    /** Define o tamanho exato do controlo selecionado (65% a 165%). */
+    fun definirTamanhoSelecionado(escala: Float) {
+        val indice = controles.indexOfFirst { it.id == selecionadoId }
+        if (indice < 0) return
+        val atual = controles[indice]
+        controles[indice] = atual.copy(escala = escala.coerceIn(0.65f, 1.65f))
+        onLayoutAlterado?.invoke(obterControles())
+        onSelecaoAlterada?.invoke(controleSelecionado())
+        invalidate()
+    }
+
     fun alterarTamanhoSelecionado(delta: Float) {
         val indice = controles.indexOfFirst { it.id == selecionadoId }
         if (indice < 0) return
@@ -168,7 +187,7 @@ class TouchPadView(context: Context) : View(context) {
         val alpha = (opacidade * 2.55f).toInt().coerceIn(0, 255)
         val selecionado = modoEdicao && item.id == selecionadoId
         val pressionado = toques.values.any { it.idControle == item.id }
-        val fundo = if (pressionado) Color.rgb(26, 159, 255) else Color.rgb(31, 42, 55)
+        val fundo = if (pressionado) Color.rgb(10, 135, 242) else Color.rgb(15, 38, 65)
         canvas.save()
         val escalaVisual = escalaSuperficie()
         canvas.scale(escalaVisual, escalaVisual, cx, cy)
@@ -316,18 +335,18 @@ class TouchPadView(context: Context) : View(context) {
     ) {
         tinta.color = Color.argb(alpha, Color.red(cor), Color.green(cor), Color.blue(cor))
         canvas.drawCircle(cx, cy, raio, tinta)
-        tinta.color = Color.argb(175, 180, 198, 218)
+        tinta.color = Color.argb(210, 39, 166, 255)
         tinta.style = Paint.Style.STROKE
-        tinta.strokeWidth = dp(1.3f)
+        tinta.strokeWidth = dp(1.5f)
         canvas.drawCircle(cx, cy, raio, tinta)
         tinta.style = Paint.Style.FILL
         if (selecionado) desenharSelecao(canvas, cx, cy, raio + dp(5f))
     }
 
     private fun desenharSelecao(canvas: Canvas, cx: Float, cy: Float, raio: Float) {
-        tinta.color = Color.rgb(26, 159, 255)
+        tinta.color = Color.rgb(28, 181, 255)
         tinta.style = Paint.Style.STROKE
-        tinta.strokeWidth = dp(2f)
+        tinta.strokeWidth = dp(2.6f)
         canvas.drawCircle(cx, cy, raio, tinta)
         tinta.style = Paint.Style.FILL
     }
@@ -339,6 +358,11 @@ class TouchPadView(context: Context) : View(context) {
         retangulo.set(base.left - margem, base.top - margem, base.right + margem, base.bottom + margem)
         canvas.drawRoundRect(retangulo, dp(11f), dp(11f), tinta)
         tinta.style = Paint.Style.FILL
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
