@@ -113,7 +113,7 @@ class ControlEditorActivity : ComponentActivity() {
         addView(button("⟳  Restaurar padrão") { painel.restaurarDisposicao() }, lp(dp(135), dp(36)))
     }
 
-    private fun toolPanel() = LinearLayout(this).apply {
+    private fun toolPanel() = LinearLayout(this@ControlEditorActivity).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(8), dp(7), dp(8), dp(7))
         background = surface(Color.rgb(0, 151, 255))
@@ -125,7 +125,7 @@ class ControlEditorActivity : ComponentActivity() {
             "select" to "SELECT", "start" to "START"
         )
         // Duas linhas compactas: todos os controlos selecionáveis sem scroll.
-        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val grid = LinearLayout(this@ControlEditorActivity).apply { orientation = LinearLayout.VERTICAL }
         ids.chunked(7).forEach { line ->
             val row = LinearLayout(this@ControlEditorActivity).apply { orientation = LinearLayout.HORIZONTAL }
             line.forEach { (id, name) ->
@@ -140,7 +140,7 @@ class ControlEditorActivity : ComponentActivity() {
         addView(selecao, lp(-1, dp(23)))
         tamanhoTexto = text("TAMANHO · 100%", 11f, branco, true)
         addView(tamanhoTexto, lp(-1, dp(18)))
-        tamanho = SeekBar(this).apply {
+        tamanho = SeekBar(this@ControlEditorActivity).apply {
             max = 100; progress = 35
             progressTintList = android.content.res.ColorStateList.valueOf(azul)
             thumbTintList = android.content.res.ColorStateList.valueOf(ciano)
@@ -156,7 +156,7 @@ class ControlEditorActivity : ComponentActivity() {
             })
         }
         addView(tamanho, lp(-1, dp(28)))
-        val sizeActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val sizeActions = LinearLayout(this@ControlEditorActivity).apply { orientation = LinearLayout.HORIZONTAL }
         sizeActions.addView(button("− Diminuir") { painel.alterarTamanhoSelecionado(-.05f); atualizarSelecao() },
             LinearLayout.LayoutParams(0, dp(30), 1f).apply { rightMargin = dp(3) })
         sizeActions.addView(button("+ Aumentar", true) { painel.alterarTamanhoSelecionado(.05f); atualizarSelecao() },
@@ -165,7 +165,7 @@ class ControlEditorActivity : ComponentActivity() {
 
         opacidadeTexto = text("OPACIDADE · ${ajustes.opacidadeControles}%", 11f, branco, true)
         addView(opacidadeTexto, lp(-1, dp(20)))
-        addView(SeekBar(this).apply {
+        addView(SeekBar(this@ControlEditorActivity).apply {
             max = 80; progress = ajustes.opacidadeControles - 20
             progressTintList = android.content.res.ColorStateList.valueOf(azul)
             thumbTintList = android.content.res.ColorStateList.valueOf(ciano)
