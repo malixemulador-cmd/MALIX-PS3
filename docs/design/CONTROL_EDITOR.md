@@ -1,10 +1,9 @@
-# MALIX PS3 — Editor de controlos
+# MALIX PS3 — Editor fixo neon
 
-`control-editor-concept.png` é a referência visual da proposta neon azul.
+O editor usa orientação horizontal fixa, sem ScrollView e sem deslocamento da página.
+A área de pré-visualização fica à esquerda e o painel de ferramentas à direita.
+A barra inferior mantém guardar, restaurar e ajuda sempre visíveis.
 
-A tela Android funcional está implementada em `ControlEditorActivity.kt` e usa
-`TouchPadView` para selecionar e arrastar os controlos. O tamanho individual e a
-opacidade são guardados nas preferências Android. A edição permanece na camada
-Android; não altera o núcleo Rust nem a ponte JNI.
-
-A proposta visual é uma referência de design, não uma captura da aplicação em execução.
+O utilizador seleciona cada controlo, arrasta-o diretamente na pré-visualização,
+altera o tamanho e a opacidade. As posições e escalas continuam guardadas nas
+preferências Android existentes. O núcleo Rust/JNI não foi alterado.

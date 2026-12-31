@@ -29,16 +29,23 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import java.util.Date
 
-// Paleta no estilo da interface do Steam Deck: grafite escuro, azul Steam de destaque,
-// verde do botão "Jogar" e laranja de alerta. Só muda o visual — nada da lógica muda.
-private val COR_FUNDO = Color.rgb(13, 17, 23)
-private val COR_SUPERFICIE = Color.rgb(26, 31, 37)
-private val COR_SUPERFICIE_2 = Color.rgb(42, 46, 51)
-private val COR_ACENTO = Color.rgb(26, 159, 255)
-private val COR_PLAY = Color.rgb(117, 176, 34)
-private val COR_ALERTA = Color.rgb(244, 115, 43)
-private val COR_TEXTO = Color.rgb(240, 242, 245)
-private val COR_TEXTO_FRACO = Color.rgb(139, 150, 165)
+// Identidade visual MALIX PS3: preto profundo, azul elétrico e ciano neon.
+private val COR_FUNDO = Color.rgb(2, 6, 16)
+private val COR_SUPERFICIE = Color.rgb(5, 18, 39)
+private val COR_SUPERFICIE_2 = Color.rgb(7, 31, 65)
+private val COR_ACENTO = Color.rgb(0, 164, 255)
+private val COR_PLAY = Color.rgb(0, 126, 255)
+private val COR_ALERTA = Color.rgb(255, 75, 105)
+private val COR_TEXTO = Color.rgb(244, 249, 255)
+private val COR_TEXTO_FRACO = Color.rgb(151, 183, 216)
+private val COR_CIANO = Color.rgb(0, 218, 255)
+
+private fun Context.cartaoNeon(raioDp: Int = 16, fill: Int = COR_SUPERFICIE): GradientDrawable =
+    GradientDrawable(GradientDrawable.Orientation.TL_BR,
+        intArrayOf(fill, Color.rgb(3, 34, 72), Color.rgb(2, 12, 29))).apply {
+        cornerRadius = dp(raioDp).toFloat()
+        setStroke(dp(1), COR_ACENTO)
+    }
 private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
 private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
 
@@ -112,13 +119,14 @@ class LibraryActivity : ComponentActivity() {
         WindowInsetsControllerCompat(window, window.decorView)
             .hide(WindowInsetsCompat.Type.systemBars())
 
-        painel = FrameLayout(this)
+        painel = FrameLayout(this).apply { setBackgroundColor(Color.TRANSPARENT) }
         val topo = montarTopo()
         val barra = montarAbas()
 
         val raiz = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(COR_FUNDO)
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(2, 7, 19), Color.rgb(4, 18, 43), Color.rgb(1, 5, 14)))
         }
         raiz.addView(topo, LinearLayout.LayoutParams(MATCH, WRAP))
         raiz.addView(painel, LinearLayout.LayoutParams(MATCH, 0, 1f))
@@ -205,19 +213,23 @@ class LibraryActivity : ComponentActivity() {
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(20), dp(16), dp(20), dp(8))
         addView(texto("MALIX", 22f, COR_TEXTO, negrito = true))
-        addView(texto(" PS3", 22f, COR_ACENTO, negrito = true))
+        addView(texto(" PS3", 22f, COR_CIANO, negrito = true))
         addView(View(this@LibraryActivity), LinearLayout.LayoutParams(0, 0, 1f))
-        hora = texto("", 15f, COR_TEXTO_FRACO)
+        hora = texto("", 15f, COR_CIANO, negrito = true)
         addView(hora)
     }
 
     /** Barra de abas embaixo, com indicador turquesa na aba ativa. */
     private fun montarAbas(): View = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
-        setBackgroundColor(COR_SUPERFICIE)
+        background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Color.rgb(4, 15, 34), Color.rgb(1, 6, 17))).apply {
+            setStroke(dp(1), Color.rgb(0, 93, 190))
+        }
         setPadding(dp(12), dp(6), dp(12), dp(10))
         listOf("Jogos", "Ajustes", "Sobre").forEach { rotulo ->
-            val label = texto(rotulo, 15f, COR_TEXTO_FRACO, negrito = true).apply {
+            val nomeVisual = when (rotulo) { "Jogos" -> "♧  Jogos"; "Ajustes" -> "⚙  Ajustes"; else -> "ⓘ  Sobre" }
+            val label = texto(nomeVisual, 15f, COR_TEXTO_FRACO, negrito = true).apply {
                 gravity = Gravity.CENTER
                 setPadding(0, dp(10), 0, dp(6))
                 isFocusable = true
@@ -245,8 +257,8 @@ class LibraryActivity : ComponentActivity() {
         aguardandoBit = null
         abaViews.forEach { (rotulo, par) ->
             val ativo = rotulo == nome
-            par.first.setTextColor(if (ativo) COR_TEXTO else COR_TEXTO_FRACO)
-            par.second.setBackgroundColor(if (ativo) COR_ACENTO else Color.TRANSPARENT)
+            par.first.setTextColor(if (ativo) COR_CIANO else COR_TEXTO_FRACO)
+            par.second.setBackgroundColor(if (ativo) COR_CIANO else Color.TRANSPARENT)
         }
         atualizarPainel()
     }
@@ -287,10 +299,10 @@ class LibraryActivity : ComponentActivity() {
                 addView(LinearLayout(this@LibraryActivity).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    addView(texto("Seus jogos", 24f, COR_TEXTO, negrito = true), LinearLayout.LayoutParams(0, WRAP, 1f))
+                    addView(texto("🎮  Seus jogos", 24f, COR_TEXTO, negrito = true), LinearLayout.LayoutParams(0, WRAP, 1f))
                     addView(botao("Pasta") { escolherPasta.launch(biblioteca.pasta()) }, LinearLayout.LayoutParams(WRAP, WRAP))
                 }, LinearLayout.LayoutParams(MATCH, WRAP))
-                addView(texto(contagem(jogos.size), 14f, COR_TEXTO_FRACO).apply { setPadding(0, dp(4), 0, dp(16)) })
+                addView(texto(contagem(jogos.size), 15f, COR_CIANO, negrito = true).apply { setPadding(0, dp(4), 0, dp(16)) })
                 if (biblioteca.pasta() == null) {
                     addView(cartaoAviso("Escolha a pasta onde estão os seus arquivos .elf."))
                 } else if (jogos.isEmpty()) {
@@ -309,10 +321,7 @@ class LibraryActivity : ComponentActivity() {
     private fun contagem(n: Int): String = if (n == 1) "1 jogo" else "$n jogos"
 
     private fun cartaoAviso(t: String): View = texto(t, 15f, COR_TEXTO_FRACO).apply {
-        background = GradientDrawable().apply {
-            cornerRadius = dp(14).toFloat()
-            setColor(COR_SUPERFICIE)
-        }
+        background = cartaoNeon(14)
         setPadding(dp(18), dp(18), dp(18), dp(18))
     }
 
@@ -322,10 +331,7 @@ class LibraryActivity : ComponentActivity() {
         setPadding(dp(12), dp(12), dp(12), dp(12))
         isFocusable = true
         isClickable = true
-        background = GradientDrawable().apply {
-            cornerRadius = dp(16).toFloat()
-            setColor(COR_SUPERFICIE)
-        }
+        background = cartaoNeon(16)
         setOnClickListener {
             detalhe = jogo
             atualizarPainel()
@@ -426,7 +432,7 @@ class LibraryActivity : ComponentActivity() {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(20), dp(12), dp(20), dp(24))
                 if (atual == null) {
-                    addView(texto("Ajustes", 24f, COR_TEXTO, negrito = true))
+                    addView(texto("⚙  Ajustes", 24f, COR_TEXTO, negrito = true))
                     addView(texto("Escolha uma área para ajustar.", 14f, COR_TEXTO_FRACO).apply {
                         setPadding(0, dp(4), 0, dp(16))
                     })
@@ -664,10 +670,7 @@ class LibraryActivity : ComponentActivity() {
         setPadding(dp(18), dp(18), dp(18), dp(18))
         isFocusable = true
         isClickable = true
-        background = GradientDrawable().apply {
-            cornerRadius = dp(14).toFloat()
-            setColor(COR_SUPERFICIE)
-        }
+        background = cartaoNeon(14)
         setOnClickListener { aoTocar() }
         addView(
             LinearLayout(this@LibraryActivity).apply {
@@ -677,7 +680,7 @@ class LibraryActivity : ComponentActivity() {
             },
             LinearLayout.LayoutParams(0, WRAP, 1f),
         )
-        addView(texto("›", 22f, COR_TEXTO_FRACO))
+        addView(texto("›", 26f, COR_CIANO, negrito = true))
     }
 
     /** Linha de opção: rótulo e descrição à esquerda, valor atual à direita. Toque altera o valor. */
@@ -699,10 +702,7 @@ class LibraryActivity : ComponentActivity() {
             )
             isFocusable = true
             isClickable = true
-            background = GradientDrawable().apply {
-                cornerRadius = dp(if (grande) 16 else 14).toFloat()
-                setColor(COR_SUPERFICIE)
-            }
+            background = cartaoNeon(if (grande) 16 else 14)
             setOnClickListener { aoTocar() }
             addView(
                 LinearLayout(this@LibraryActivity).apply {
@@ -958,7 +958,7 @@ class LibraryActivity : ComponentActivity() {
         addView(LinearLayout(this@LibraryActivity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(12), dp(20), dp(24))
-            addView(texto("Sobre", 24f, COR_TEXTO, negrito = true))
+            addView(texto("ⓘ  Sobre", 24f, COR_TEXTO, negrito = true))
             addView(texto(
                 "MALIX PS3 é um projeto de emulador de PlayStation 3 para Android, em desenvolvimento.\n\n" +
                     "Licença: GPLv2.",
@@ -994,16 +994,24 @@ class LibraryActivity : ComponentActivity() {
         TextView(this).apply {
             text = rotulo
             textSize = 16f
-            setTextColor(if (primario) COR_FUNDO else COR_TEXTO)
+            setTextColor(COR_TEXTO)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             setPadding(dp(22), dp(14), dp(22), dp(14))
-            background = GradientDrawable().apply {
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                if (primario) intArrayOf(Color.rgb(0, 83, 210), Color.rgb(0, 185, 255))
+                else intArrayOf(Color.rgb(4, 22, 49), Color.rgb(7, 45, 88))).apply {
                 cornerRadius = dp(24).toFloat()
-                setColor(if (primario) COR_PLAY else COR_SUPERFICIE_2)
+                setStroke(dp(1), if (primario) COR_CIANO else COR_ACENTO)
             }
             isFocusable = true
             isClickable = true
-            setOnClickListener { aoClicar() }
+            setOnClickListener {
+                performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                animate().cancel()
+                scaleX = .98f; scaleY = .98f
+                animate().scaleX(1f).scaleY(1f).setDuration(110).start()
+                aoClicar()
+            }
         }
 }
