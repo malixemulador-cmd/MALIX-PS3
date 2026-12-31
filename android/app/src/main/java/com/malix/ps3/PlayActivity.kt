@@ -35,6 +35,8 @@ class PlayActivity : ComponentActivity() {
 
     private lateinit var imagem: ImageView
     private var zonaMorta = 0.1f
+    private var mapaTeclas: Map<Int, Int> = emptyMap()
+    private var invertidos = BooleanArray(4)
     private var mostrarFps = false
     private lateinit var status: TextView
 
@@ -44,6 +46,13 @@ class PlayActivity : ComponentActivity() {
         val ajustes = Ajustes(this)
         zonaMorta = ajustes.zonaMorta / 100f
         mostrarFps = ajustes.mostrarFps
+        mapaTeclas = ajustes.mapaTeclas()
+        invertidos = booleanArrayOf(
+            ajustes.inverter("esq_x"),
+            ajustes.inverter("esq_y"),
+            ajustes.inverter("dir_x"),
+            ajustes.inverter("dir_y"),
+        )
 
         imagem = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
@@ -138,7 +147,7 @@ class PlayActivity : ComponentActivity() {
 
     /** Teclas e botões do controle: guardam o estado para a thread de fundo. */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val bit = PadInput.bitDoBotao(event.keyCode)
+        val bit = PadInput.bitDoBotao(event.keyCode, mapaTeclas)
         if (bit == 0) return super.dispatchKeyEvent(event)
         when (event.action) {
             KeyEvent.ACTION_DOWN -> botoesTeclas = botoesTeclas or bit
@@ -151,11 +160,15 @@ class PlayActivity : ComponentActivity() {
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         val controle = (event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
         if (!controle) return super.dispatchGenericMotionEvent(event)
+        fun eixo(id: Int, indice: Int): Int {
+            val v = PadInput.eixoParaByte(event.getAxisValue(id), zonaMorta)
+            return if (invertidos[indice]) PadInput.inverterEixo(v) else v
+        }
         analogicos = PadInput.empacotar(
-            PadInput.eixoParaByte(event.getAxisValue(MotionEvent.AXIS_X), zonaMorta),
-            PadInput.eixoParaByte(event.getAxisValue(MotionEvent.AXIS_Y), zonaMorta),
-            PadInput.eixoParaByte(event.getAxisValue(MotionEvent.AXIS_Z), zonaMorta),
-            PadInput.eixoParaByte(event.getAxisValue(MotionEvent.AXIS_RZ), zonaMorta),
+            eixo(MotionEvent.AXIS_X, 0),
+            eixo(MotionEvent.AXIS_Y, 1),
+            eixo(MotionEvent.AXIS_Z, 2),
+            eixo(MotionEvent.AXIS_RZ, 3),
         )
         botoesHat = PadInput.botoesDoHat(
             event.getAxisValue(MotionEvent.AXIS_HAT_X),

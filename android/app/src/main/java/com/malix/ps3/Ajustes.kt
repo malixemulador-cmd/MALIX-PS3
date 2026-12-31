@@ -33,4 +33,25 @@ class Ajustes(context: Context) {
         prefs.edit().putStringSet("favoritos", atuais).apply()
         return marcado
     }
+
+    /** Tecla Android ligada a um botão do PS3 (keycode), ou o padrão se nunca foi mudada. */
+    fun teclaDoBotao(bit: Int, padrao: Int): Int = prefs.getInt("tecla_$bit", padrao)
+
+    /** Mapa completo (bit -> keycode) usado pela tela de jogo. */
+    fun mapaTeclas(): Map<Int, Int> = PadInput.BOTOES.associate { it.bit to teclaDoBotao(it.bit, it.padrao) }
+
+    fun definirTecla(bit: Int, keyCode: Int) = prefs.edit().putInt("tecla_$bit", keyCode).apply()
+
+    /** Inversão de um eixo: esq_x, esq_y, dir_x ou dir_y. */
+    fun inverter(eixo: String): Boolean = prefs.getBoolean("inv_$eixo", false)
+
+    fun definirInverter(eixo: String, valor: Boolean) = prefs.edit().putBoolean("inv_$eixo", valor).apply()
+
+    /** Volta teclas, inversões e zona morta ao padrão. */
+    fun restaurarControles() {
+        val editor = prefs.edit()
+        PadInput.BOTOES.forEach { editor.remove("tecla_${it.bit}") }
+        listOf("esq_x", "esq_y", "dir_x", "dir_y").forEach { editor.remove("inv_$it") }
+        editor.remove("zona_morta").apply()
+    }
 }

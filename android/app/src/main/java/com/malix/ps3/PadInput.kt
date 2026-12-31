@@ -28,26 +28,32 @@ object PadInput {
     const val CROSS = 1 shl 14
     const val SQUARE = 1 shl 15
 
-    /** Bit correspondente a uma tecla ou botão, ou 0 se a tecla não é mapeada. */
-    fun bitDoBotao(keyCode: Int): Int = when (keyCode) {
-        KeyEvent.KEYCODE_BUTTON_A -> CROSS
-        KeyEvent.KEYCODE_BUTTON_B -> CIRCLE
-        KeyEvent.KEYCODE_BUTTON_X -> SQUARE
-        KeyEvent.KEYCODE_BUTTON_Y -> TRIANGLE
-        KeyEvent.KEYCODE_BUTTON_L1 -> L1
-        KeyEvent.KEYCODE_BUTTON_R1 -> R1
-        KeyEvent.KEYCODE_BUTTON_L2 -> L2
-        KeyEvent.KEYCODE_BUTTON_R2 -> R2
-        KeyEvent.KEYCODE_BUTTON_THUMBL -> L3
-        KeyEvent.KEYCODE_BUTTON_THUMBR -> R3
-        KeyEvent.KEYCODE_BUTTON_START -> START
-        KeyEvent.KEYCODE_BUTTON_SELECT -> SELECT
-        KeyEvent.KEYCODE_DPAD_UP -> UP
-        KeyEvent.KEYCODE_DPAD_DOWN -> DOWN
-        KeyEvent.KEYCODE_DPAD_LEFT -> LEFT
-        KeyEvent.KEYCODE_DPAD_RIGHT -> RIGHT
-        else -> 0
-    }
+    /** Um botão do controle PS3: nome exibido, bit no estado do pad e tecla Android padrão. */
+    data class Botao(val nome: String, val bit: Int, val padrao: Int)
+
+    /** Botões editáveis, na ordem em que aparecem nas configurações. */
+    val BOTOES: List<Botao> = listOf(
+        Botao("X", CROSS, KeyEvent.KEYCODE_BUTTON_A),
+        Botao("Círculo", CIRCLE, KeyEvent.KEYCODE_BUTTON_B),
+        Botao("Quadrado", SQUARE, KeyEvent.KEYCODE_BUTTON_X),
+        Botao("Triângulo", TRIANGLE, KeyEvent.KEYCODE_BUTTON_Y),
+        Botao("L1", L1, KeyEvent.KEYCODE_BUTTON_L1),
+        Botao("R1", R1, KeyEvent.KEYCODE_BUTTON_R1),
+        Botao("L2", L2, KeyEvent.KEYCODE_BUTTON_L2),
+        Botao("R2", R2, KeyEvent.KEYCODE_BUTTON_R2),
+        Botao("L3", L3, KeyEvent.KEYCODE_BUTTON_THUMBL),
+        Botao("R3", R3, KeyEvent.KEYCODE_BUTTON_THUMBR),
+        Botao("Start", START, KeyEvent.KEYCODE_BUTTON_START),
+        Botao("Select", SELECT, KeyEvent.KEYCODE_BUTTON_SELECT),
+        Botao("Cima", UP, KeyEvent.KEYCODE_DPAD_UP),
+        Botao("Baixo", DOWN, KeyEvent.KEYCODE_DPAD_DOWN),
+        Botao("Esquerda", LEFT, KeyEvent.KEYCODE_DPAD_LEFT),
+        Botao("Direita", RIGHT, KeyEvent.KEYCODE_DPAD_RIGHT),
+    )
+
+    /** Bit do botão ligado a uma tecla no mapa (bit -> keycode), ou 0 se a tecla não está mapeada. */
+    fun bitDoBotao(keyCode: Int, mapa: Map<Int, Int>): Int =
+        mapa.entries.firstOrNull { it.value == keyCode }?.key ?: 0
 
     /** Direcional de um hat (cruz digital): valores de -1, 0 ou 1 por eixo. */
     fun botoesDoHat(hatX: Float, hatY: Float): Int {
@@ -64,6 +70,9 @@ object PadInput {
         if (abs(valor) < zonaMorta) return 128
         return ((valor + 1f) * 127.5f).roundToInt().coerceIn(0, 255)
     }
+
+    /** Inverte o sentido de um eixo de 0..255 em torno do centro (128). */
+    fun inverterEixo(valor: Int): Int = (256 - valor).coerceIn(0, 255)
 
     /** Empacota os quatro analógicos no formato lido pela PPU: lx<<24 | ly<<16 | rx<<8 | ry. */
     fun empacotar(lx: Int, ly: Int, rx: Int, ry: Int): Int =
