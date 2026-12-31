@@ -485,7 +485,7 @@ class LibraryActivity : ComponentActivity() {
         )
         addView(selecionado)
 
-        val linhaTamanho = LinearLayout(this).apply {
+        val linhaTamanho = LinearLayout(this@LibraryActivity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(
@@ -521,7 +521,7 @@ class LibraryActivity : ComponentActivity() {
         val rotuloOpacidade = texto("Opacidade dos controlos · ${ajustes.opacidadeControles}%", 14f, COR_TEXTO, negrito = true)
         addView(rotuloOpacidade)
         addView(
-            SeekBar(this).apply {
+            SeekBar(this@LibraryActivity).apply {
                 max = 80
                 progress = ajustes.opacidadeControles - 20
                 progressTintList = android.content.res.ColorStateList.valueOf(COR_ACENTO)
