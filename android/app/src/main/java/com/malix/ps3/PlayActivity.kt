@@ -74,21 +74,33 @@ class PlayActivity : ComponentActivity() {
             scaleType = if (ajustes.preencherTela) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
             setBackgroundColor(Color.BLACK)
         }
+        // Sobreposições no estilo Steam Deck: pílula grafite translúcida de cantos arredondados.
         status = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.argb(160, 0, 0, 0))
-            setPadding(24, 12, 24, 12)
+            setTextColor(Color.rgb(240, 242, 245))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 28f
+                setColor(Color.argb(215, 26, 31, 37))
+            }
+            setPadding(32, 16, 32, 16)
             text = "Carregando…"
         }
         val sair = Button(this).apply {
             text = "Sair"
+            textSize = 14f
+            setTextColor(Color.rgb(240, 242, 245))
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 28f
+                setColor(Color.argb(215, 42, 46, 51))
+            }
+            setPadding(40, 14, 40, 14)
             setOnClickListener { finish() }
         }
 
         setContentView(FrameLayout(this).apply {
             addView(imagem, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            addView(status, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START))
-            addView(sair, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END))
+            addView(status, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(28, 28, 28, 28) })
+            addView(sair, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(28, 28, 28, 28) })
         })
 
         val uri = intent.getStringExtra(EXTRA_URI)?.let(Uri::parse)

@@ -29,11 +29,25 @@ class MainActivity : ComponentActivity() {
         status = TextView(this).apply {
             textSize = 16f
             gravity = Gravity.START
+            setTextColor(0xFFF0F2F5.toInt())
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 24f
+                setColor(android.graphics.Color.argb(255, 26, 31, 37))
+            }
+            setPadding(32, 24, 32, 24)
             text = "Nenhum arquivo carregado."
         }
 
         val escolher = Button(this).apply {
             text = "Escolher arquivo ELF"
+            textSize = 15f
+            setTextColor(android.graphics.Color.rgb(240, 242, 245))
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 40f
+                setColor(android.graphics.Color.rgb(42, 46, 51))
+            }
+            setPadding(40, 24, 40, 24)
             setOnClickListener {
                 if (!MalixNative.disponivel) {
                     status.text = "Núcleo indisponível neste aparelho (requer 64 bits)."
@@ -45,6 +59,14 @@ class MainActivity : ComponentActivity() {
 
         val executar = Button(this).apply {
             text = "Executar 1000 rodadas"
+            textSize = 15f
+            setTextColor(android.graphics.Color.rgb(240, 242, 245))
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 40f
+                setColor(android.graphics.Color.rgb(26, 159, 255))
+            }
+            setPadding(40, 24, 40, 24)
             setOnClickListener {
                 if (!MalixNative.disponivel) {
                     status.text = "Núcleo indisponível neste aparelho (requer 64 bits)."
@@ -65,6 +87,7 @@ class MainActivity : ComponentActivity() {
 
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setBackgroundColor(android.graphics.Color.rgb(13, 17, 23))
             setPadding(48, 48, 48, 48)
             addView(escolher)
             addView(executar)

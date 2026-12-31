@@ -28,14 +28,16 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import java.util.Date
 
-// Paleta própria do MALIX: preto azulado, destaque turquesa e alerta âmbar.
-private val COR_FUNDO = Color.rgb(9, 11, 16)
-private val COR_SUPERFICIE = Color.rgb(19, 23, 32)
-private val COR_SUPERFICIE_2 = Color.rgb(29, 35, 48)
-private val COR_ACENTO = Color.rgb(46, 196, 182)
-private val COR_ALERTA = Color.rgb(240, 170, 70)
-private val COR_TEXTO = Color.rgb(236, 240, 245)
-private val COR_TEXTO_FRACO = Color.rgb(132, 140, 156)
+// Paleta no estilo da interface do Steam Deck: grafite escuro, azul Steam de destaque,
+// verde do botão "Jogar" e laranja de alerta. Só muda o visual — nada da lógica muda.
+private val COR_FUNDO = Color.rgb(13, 17, 23)
+private val COR_SUPERFICIE = Color.rgb(26, 31, 37)
+private val COR_SUPERFICIE_2 = Color.rgb(42, 46, 51)
+private val COR_ACENTO = Color.rgb(26, 159, 255)
+private val COR_PLAY = Color.rgb(117, 176, 34)
+private val COR_ALERTA = Color.rgb(244, 115, 43)
+private val COR_TEXTO = Color.rgb(240, 242, 245)
+private val COR_TEXTO_FRACO = Color.rgb(139, 150, 165)
 private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
 private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
 
@@ -345,7 +347,7 @@ class LibraryActivity : ComponentActivity() {
                 addView(texto(jogo.nome, 28f, COR_TEXTO, negrito = true).apply { setPadding(0, dp(18), 0, 0) })
                 addView(linhaChips(jogo))
                 addView(
-                    botao("Jogar", primario = true) { abrirJogo(jogo) },
+                    botao("▶   Jogar", primario = true) { abrirJogo(jogo) },
                     LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(22) },
                 )
                 addView(
@@ -446,7 +448,7 @@ class LibraryActivity : ComponentActivity() {
         // Imagem do controle em tamanho grande, com o botão em edição aceso em âmbar.
         addView(
             PadDiagram(this@LibraryActivity).apply { destaque = aguardandoBit ?: 0 },
-            LinearLayout.LayoutParams(MATCH, dp(240)).apply { bottomMargin = dp(14) },
+            LinearLayout.LayoutParams(MATCH, dp(320)).apply { bottomMargin = dp(14) },
         )
         addView(texto("Botões", 15f, COR_TEXTO_FRACO, negrito = true).apply { setPadding(0, 0, 0, dp(8)) })
         val mapa = ajustes.mapaTeclas()
@@ -772,8 +774,8 @@ class LibraryActivity : ComponentActivity() {
             gravity = Gravity.CENTER
             setPadding(dp(22), dp(14), dp(22), dp(14))
             background = GradientDrawable().apply {
-                cornerRadius = dp(22).toFloat()
-                setColor(if (primario) COR_ACENTO else COR_SUPERFICIE_2)
+                cornerRadius = dp(24).toFloat()
+                setColor(if (primario) COR_PLAY else COR_SUPERFICIE_2)
             }
             isFocusable = true
             isClickable = true
