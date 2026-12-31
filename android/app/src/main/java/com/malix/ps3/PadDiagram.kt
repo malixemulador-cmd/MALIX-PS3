@@ -160,13 +160,13 @@ class PadDiagram(context: Context) : View(context) {
     private companion object {
         const val LARGURA = 460f
         const val ALTURA = 280f
-        const val COR_ESCURO = Color.rgb(9, 11, 16)
-        const val COR_ACENTO = Color.rgb(26, 159, 255)
-        const val CORPO_CLARO = Color.rgb(46, 52, 60)
-        const val CORPO_ESCURO = Color.rgb(24, 28, 34)
-        const val VERDE_TRIANGULO = Color.rgb(60, 200, 120)
-        const val VERMELHO_CIRCULO = Color.rgb(235, 90, 90)
-        const val AZUL_CRUZ = Color.rgb(90, 150, 235)
-        const val ROSA_QUADRADO = Color.rgb(225, 120, 200)
+        val COR_ESCURO = Color.rgb(9, 11, 16)
+        val COR_ACENTO = Color.rgb(26, 159, 255)
+        val CORPO_CLARO = Color.rgb(46, 52, 60)
+        val CORPO_ESCURO = Color.rgb(24, 28, 34)
+        val VERDE_TRIANGULO = Color.rgb(60, 200, 120)
+        val VERMELHO_CIRCULO = Color.rgb(235, 90, 90)
+        val AZUL_CRUZ = Color.rgb(90, 150, 235)
+        val ROSA_QUADRADO = Color.rgb(225, 120, 200)
     }
 }
