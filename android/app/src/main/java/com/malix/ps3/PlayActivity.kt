@@ -34,10 +34,16 @@ class PlayActivity : ComponentActivity() {
     @Volatile private var analogicos = PadInput.empacotar(128, 128, 128, 128)
 
     private lateinit var imagem: ImageView
+    private var zonaMorta = 0.1f
+    private var mostrarFps = false
     private lateinit var status: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        val ajustes = Ajustes(this)
+        zonaMorta = ajustes.zonaMorta / 100f
+        mostrarFps = ajustes.mostrarFps
 
         imagem = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
@@ -96,6 +102,9 @@ class PlayActivity : ComponentActivity() {
                     return@Thread
                 }
                 val pixels = IntArray(largura * altura)
+                var quadros = 0
+                var fps = 0
+                var janela = System.nanoTime()
                 while (rodando) {
                     MalixNative.setPad(handle, botoesTeclas or botoesHat, analogicos)
                     val code = MalixNative.run(handle, LOTE_DE_RODADAS)
@@ -108,9 +117,17 @@ class PlayActivity : ComponentActivity() {
                         val bitmap = Bitmap.createBitmap(largura, altura, Bitmap.Config.ARGB_8888)
                         bitmap.setPixels(pixels, 0, largura, 0, 0, largura, altura)
                         principal.post { if (rodando) imagem.setImageBitmap(bitmap) }
+                        quadros++
+                    }
+                    val agora = System.nanoTime()
+                    if (agora - janela >= 1_000_000_000L) {
+                        fps = quadros
+                        quadros = 0
+                        janela = agora
                     }
                     val rodadas = MalixNative.stat(handle, 0)
-                    principal.post { if (rodando) status.text = "$nome · rodadas: $rodadas" }
+                    val linha = if (mostrarFps) "$nome · $fps fps · rodadas: $rodadas" else "$nome · rodadas: $rodadas"
+                    principal.post { if (rodando) status.text = linha }
                     Thread.sleep(INTERVALO_MS)
                 }
             } finally {
@@ -135,10 +152,10 @@ class PlayActivity : ComponentActivity() {
         val controle = (event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
         if (!controle) return super.dispatchGenericMotionEvent(event)
         analogicos = PadInput.empacotar(
-            PadInput.eixoParaByte(event.getAxisValue(MotionEvent.AXIS_X)),
-            PadInput.eixoParaByte(event.getAxisValue(MotionEvent.AXIS_Y)),
-            PadInput.eixoParaByte(event.getAxisValue(MotionEvent.AXIS_Z)),
-            PadInput.eixoParaByte(event.getAxisValue(MotionEvent.AXIS_RZ)),
+            PadInput.eixoParaByte(event.getAxisValue(MotionEvent.AXIS_X), zonaMorta),
+            PadInput.eixoParaByte(event.getAxisValue(MotionEvent.AXIS_Y), zonaMorta),
+            PadInput.eixoParaByte(event.getAxisValue(MotionEvent.AXIS_Z), zonaMorta),
+            PadInput.eixoParaByte(event.getAxisValue(MotionEvent.AXIS_RZ), zonaMorta),
         )
         botoesHat = PadInput.botoesDoHat(
             event.getAxisValue(MotionEvent.AXIS_HAT_X),

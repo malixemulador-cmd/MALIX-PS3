@@ -68,6 +68,7 @@ private fun formatarTamanho(bytes: Long): String =
 class LibraryActivity : ComponentActivity() {
 
     private lateinit var biblioteca: GameLibrary
+    private lateinit var ajustes: Ajustes
     private lateinit var hora: TextView
     private lateinit var painel: FrameLayout
     private lateinit var topoView: View
@@ -91,6 +92,7 @@ class LibraryActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         biblioteca = GameLibrary(this)
+        ajustes = Ajustes(this)
 
         // Tela inteira: o conteúdo vai até as bordas e por trás da câmera; topo, abas e
         // base recebem recuo do recorte da tela.
@@ -243,7 +245,8 @@ class LibraryActivity : ComponentActivity() {
     // ---- Biblioteca ------------------------------------------------------
 
     private fun telaBiblioteca(): View {
-        val jogos = biblioteca.listar()
+        val favoritos = ajustes.favoritos()
+        val jogos = biblioteca.listar().sortedByDescending { it.uri.toString() in favoritos }
         val atual = jogoSelecionado?.takeIf { sel -> jogos.any { it.uri == sel.uri } }
             ?: jogos.firstOrNull()
         jogoSelecionado = atual
@@ -295,7 +298,8 @@ class LibraryActivity : ComponentActivity() {
         addView(
             LinearLayout(this@LibraryActivity).apply {
                 orientation = LinearLayout.VERTICAL
-                addView(texto(jogo.nome, 15f, COR_TEXTO, negrito = true))
+                val favorito = jogo.uri.toString() in ajustes.favoritos()
+                addView(texto((if (favorito) "★ " else "") + jogo.nome, 15f, COR_TEXTO, negrito = true))
                 addView(texto(formatarTamanho(jogo.tamanho), 12f, COR_TEXTO_FRACO))
             },
             LinearLayout.LayoutParams(0, WRAP, 1f),
@@ -365,11 +369,17 @@ class LibraryActivity : ComponentActivity() {
             LinearLayout.LayoutParams(WRAP, WRAP),
         )
         addView(
-            botao("Configurar") { emBreve("Configurar") },
+            botao("Configurar") { selecionarSecao("Configurações") },
             LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dp(10) },
         )
+        val favorito = atual?.let { it.uri.toString() in ajustes.favoritos() } ?: false
         addView(
-            botao("Favorito") { emBreve("Favorito") },
+            botao(if (favorito) "★  Favorito" else "☆  Favoritar") {
+                if (atual != null) {
+                    ajustes.alternarFavorito(atual.uri.toString())
+                    atualizarPainel()
+                }
+            },
             LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dp(10) },
         )
     }
@@ -474,16 +484,66 @@ class LibraryActivity : ComponentActivity() {
             },
             LinearLayout.LayoutParams(WRAP, WRAP),
         )
-        addView(texto(nome, 26f, COR_TEXTO, negrito = true).apply { setPadding(0, dp(20), 0, 0) })
-        addView(texto("Não implementada ainda.", 18f, COR_TEXTO_FRACO).apply { setPadding(0, dp(12), 0, 0) })
+        addView(texto(nome, 26f, COR_TEXTO, negrito = true).apply { setPadding(0, dp(20), 0, dp(12)) })
+        when (nome) {
+            "Controles" -> addView(
+                linhaOpcao(
+                    "Zona morta dos analógicos",
+                    "Área central que ignora pequenos movimentos",
+                    "${ajustes.zonaMorta}%",
+                ) {
+                    ajustes.zonaMorta = proximo(ajustes.zonaMorta, listOf(5, 10, 20))
+                    atualizarPainel()
+                },
+            )
+            "Gráficos" -> addView(
+                linhaOpcao(
+                    "Contador de quadros",
+                    "Mostra os quadros por segundo durante o jogo",
+                    if (ajustes.mostrarFps) "Ligado" else "Desligado",
+                ) {
+                    ajustes.mostrarFps = !ajustes.mostrarFps
+                    atualizarPainel()
+                },
+            )
+            else -> addView(texto("Não implementada ainda.", 18f, COR_TEXTO_FRACO))
+        }
     }
+
+    /** Linha de opção: rótulo e descrição à esquerda, valor atual à direita. Toque altera o valor. */
+    private fun linhaOpcao(rotulo: String, descricao: String, valor: String, aoTocar: () -> Unit): View =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(18), dp(16), dp(18), dp(16))
+            isFocusable = true
+            isClickable = true
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(COR_CARTAO)
+            }
+            setOnClickListener { aoTocar() }
+            addView(
+                LinearLayout(this@LibraryActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(texto(rotulo, 16f, COR_TEXTO, negrito = true))
+                    addView(texto(descricao, 13f, COR_TEXTO_FRACO))
+                },
+                LinearLayout.LayoutParams(0, WRAP, 1f),
+            )
+            addView(texto(valor, 16f, COR_ACENTO, negrito = true))
+        }
+
+    /** Próximo valor de uma lista de opções, dando a volta no fim. */
+    private fun proximo(atual: Int, opcoes: List<Int>): Int =
+        opcoes[(opcoes.indexOf(atual) + 1) % opcoes.size]
 
     private fun telaSobre(): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(20), dp(12), dp(20), dp(12))
         addView(texto("Sobre", 26f, COR_TEXTO, negrito = true))
         addView(texto(
-            "MALIX PS3 é um orquestrador de emuladores para Android, em desenvolvimento.\n\n" +
+            "MALIX PS3 é um projeto de emulador de PlayStation 3 para Android, em desenvolvimento.\n\n" +
                 "Licença: GPLv2.",
             16f,
             COR_TEXTO_FRACO,

@@ -60,8 +60,8 @@ object PadInput {
     }
 
     /** Analógico de -1..1 para 0..255, com zona morta no centro (128). */
-    fun eixoParaByte(valor: Float): Int {
-        if (abs(valor) < 0.1f) return 128
+    fun eixoParaByte(valor: Float, zonaMorta: Float = 0.1f): Int {
+        if (abs(valor) < zonaMorta) return 128
         return ((valor + 1f) * 127.5f).roundToInt().coerceIn(0, 255)
     }
 
