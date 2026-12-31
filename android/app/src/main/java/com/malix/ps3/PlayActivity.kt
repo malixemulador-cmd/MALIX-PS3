@@ -2,6 +2,7 @@ package com.malix.ps3
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -22,6 +23,10 @@ import androidx.activity.ComponentActivity
  *
  * Toda chamada ao núcleo acontece na thread de fundo. A entrada do controle chega na thread
  * de UI e é guardada em campos voláteis, que a thread de fundo lê a cada lote de rodadas.
+ *
+ * Os ajustes (resolução, memória, perfil de velocidade, suavização e escala) são lidos ao
+ * abrir a tela e mudam só o que o app pede ao núcleo e como exibe o quadro; a lógica do
+ * emulador não muda.
  */
 class PlayActivity : ComponentActivity() {
 
@@ -38,12 +43,18 @@ class PlayActivity : ComponentActivity() {
     private var mapaTeclas: Map<Int, Int> = emptyMap()
     private var invertidos = BooleanArray(4)
     private var mostrarFps = false
+    private var suavizar = true
+    private var largura = MalixNative.WIDTH
+    private var altura = MalixNative.HEIGHT
+    private var memoriaBytes = 256L * 1024L * 1024L
+    private var perfil = Ajustes.PERFIS.first { it.id == Ajustes.ID_EQUILIBRADO }
     private lateinit var status: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         val ajustes = Ajustes(this)
+        val resolucao = ajustes.resolucaoAtual
         zonaMorta = ajustes.zonaMorta / 100f
         mostrarFps = ajustes.mostrarFps
         mapaTeclas = ajustes.mapaTeclas()
@@ -53,9 +64,14 @@ class PlayActivity : ComponentActivity() {
             ajustes.inverter("dir_x"),
             ajustes.inverter("dir_y"),
         )
+        suavizar = ajustes.suavizar
+        largura = resolucao.largura
+        altura = resolucao.altura
+        memoriaBytes = ajustes.memoriaMb.toLong() * 1024L * 1024L
+        perfil = ajustes.perfilEfetivo()
 
         imagem = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.FIT_CENTER
+            scaleType = if (ajustes.preencherTela) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
             setBackgroundColor(Color.BLACK)
         }
         status = TextView(this).apply {
@@ -97,11 +113,9 @@ class PlayActivity : ComponentActivity() {
                 return@Thread
             }
 
-            val largura = MalixNative.WIDTH
-            val altura = MalixNative.HEIGHT
-            val handle = MalixNative.create(largura, altura, 256L * 1024 * 1024)
+            val handle = MalixNative.create(largura, altura, memoriaBytes)
             if (handle == 0L) {
-                mostrar("Falha ao criar a máquina.")
+                mostrar("Falha ao criar a máquina ($largura×$altura, ${memoriaBytes / (1024 * 1024)} MB).")
                 return@Thread
             }
             try {
@@ -111,12 +125,16 @@ class PlayActivity : ComponentActivity() {
                     return@Thread
                 }
                 val pixels = IntArray(largura * altura)
+                val lote = perfil.lote
+                val pausa = perfil.intervaloMs
+                val extremo = perfil.extremo
                 var quadros = 0
                 var fps = 0
                 var janela = System.nanoTime()
+                var ultimoStatus = 0L
                 while (rodando) {
                     MalixNative.setPad(handle, botoesTeclas or botoesHat, analogicos)
-                    val code = MalixNative.run(handle, LOTE_DE_RODADAS)
+                    val code = MalixNative.run(handle, lote)
                     if (code != MalixNative.OK) {
                         mostrar("$nome parou: ${descreverErro(code)}.")
                         break
@@ -125,7 +143,13 @@ class PlayActivity : ComponentActivity() {
                     if (copiados > 0) {
                         val bitmap = Bitmap.createBitmap(largura, altura, Bitmap.Config.ARGB_8888)
                         bitmap.setPixels(pixels, 0, largura, 0, 0, largura, altura)
-                        principal.post { if (rodando) imagem.setImageBitmap(bitmap) }
+                        val filtro = suavizar
+                        principal.post {
+                            if (rodando) {
+                                imagem.setImageBitmap(bitmap)
+                                (imagem.drawable as? BitmapDrawable)?.setFilterBitmap(filtro)
+                            }
+                        }
                         quadros++
                     }
                     val agora = System.nanoTime()
@@ -134,10 +158,19 @@ class PlayActivity : ComponentActivity() {
                         quadros = 0
                         janela = agora
                     }
-                    val rodadas = MalixNative.stat(handle, 0)
-                    val linha = if (mostrarFps) "$nome · $fps fps · rodadas: $rodadas" else "$nome · rodadas: $rodadas"
-                    principal.post { if (rodando) status.text = linha }
-                    Thread.sleep(INTERVALO_MS)
+                    // Na otimização extrema o texto de estado é refeito só duas vezes por segundo.
+                    if (ultimoStatus == 0L || !extremo || agora - ultimoStatus >= 500_000_000L) {
+                        ultimoStatus = agora
+                        val rodadas = MalixNative.stat(handle, 0)
+                        val linha = buildString {
+                            append(nome)
+                            if (extremo) append(" · EXTREMO")
+                            if (mostrarFps) append(" · ").append(fps).append(" fps")
+                            append(" · rodadas: ").append(rodadas)
+                        }
+                        principal.post { if (rodando) status.text = linha }
+                    }
+                    if (pausa > 0L) Thread.sleep(pausa)
                 }
             } finally {
                 MalixNative.destroy(handle)
@@ -199,7 +232,5 @@ class PlayActivity : ComponentActivity() {
     companion object {
         const val EXTRA_URI = "uri"
         const val EXTRA_NOME = "nome"
-        private const val LOTE_DE_RODADAS = 2000L
-        private const val INTERVALO_MS = 33L
     }
 }

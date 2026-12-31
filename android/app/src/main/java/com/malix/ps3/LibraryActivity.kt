@@ -399,15 +399,29 @@ class LibraryActivity : ComponentActivity() {
                     addView(texto("Escolha uma área para ajustar.", 14f, COR_TEXTO_FRACO).apply {
                         setPadding(0, dp(4), 0, dp(16))
                     })
-                    listOf("Controles", "Gráficos", "Áudio", "Trapaças", "Opções do jogo").forEach { nome ->
+                    listOf(
+                        "Controles" to "Mapa dos botões, analógicos e zona morta",
+                        "Gráficos e vídeo" to "Resolução, suavização, escala e contador de quadros",
+                        "Áudio" to "Volume, canais e buffer",
+                        "Desempenho" to "Perfil de velocidade, otimização extrema e memória",
+                    ).forEach { (nome, descricao) ->
                         addView(
-                            linhaMenu(nome) {
+                            linhaMenu(nome, descricao) {
                                 pagina = nome
                                 atualizarPainel()
                             },
                             LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(10) },
                         )
                     }
+                    val efetivo = ajustes.perfilEfetivo()
+                    addView(
+                        texto(
+                            "Agora: ${ajustes.resolucao} · ${ajustes.memoriaMb} MB · ${efetivo.rotulo} " +
+                                "(${efetivo.lote} rodadas, pausa de ${efetivo.intervaloMs} ms)",
+                            13f,
+                            COR_TEXTO_FRACO,
+                        ).apply { setPadding(0, dp(8), 0, 0) },
+                    )
                 } else {
                     addView(botao("‹  Ajustes") {
                         pagina = null
@@ -417,16 +431,9 @@ class LibraryActivity : ComponentActivity() {
                     addView(texto(atual, 24f, COR_TEXTO, negrito = true).apply { setPadding(0, dp(16), 0, dp(12)) })
                     when (atual) {
                         "Controles" -> adicionarControles()
-                        "Gráficos" -> addView(
-                            linhaOpcao(
-                                "Contador de quadros",
-                                "Mostra os quadros por segundo durante o jogo",
-                                if (ajustes.mostrarFps) "Ligado" else "Desligado",
-                            ) {
-                                ajustes.mostrarFps = !ajustes.mostrarFps
-                                atualizarPainel()
-                            },
-                        )
+                        "Gráficos e vídeo" -> adicionarGraficos()
+                        "Áudio" -> adicionarAudio()
+                        "Desempenho" -> adicionarDesempenho()
                         else -> addView(texto("Não implementada ainda.", 16f, COR_TEXTO_FRACO))
                     }
                 }
@@ -436,12 +443,17 @@ class LibraryActivity : ComponentActivity() {
 
     /** Mapeamento dos botões, inversão dos analógicos e zona morta. */
     private fun LinearLayout.adicionarControles() {
-        addView(texto("Botões", 14f, COR_TEXTO_FRACO, negrito = true).apply { setPadding(0, 0, 0, dp(8)) })
+        // Imagem do controle em tamanho grande, com o botão em edição aceso em âmbar.
+        addView(
+            PadDiagram(this@LibraryActivity).apply { destaque = aguardandoBit ?: 0 },
+            LinearLayout.LayoutParams(MATCH, dp(240)).apply { bottomMargin = dp(14) },
+        )
+        addView(texto("Botões", 15f, COR_TEXTO_FRACO, negrito = true).apply { setPadding(0, 0, 0, dp(8)) })
         val mapa = ajustes.mapaTeclas()
         PadInput.BOTOES.forEach { item ->
-            addView(linhaBotao(item, mapa[item.bit] ?: 0), LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(8) })
+            addView(linhaBotao(item, mapa[item.bit] ?: 0), LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(10) })
         }
-        addView(texto("Analógicos", 14f, COR_TEXTO_FRACO, negrito = true).apply { setPadding(0, dp(16), 0, dp(8)) })
+        addView(texto("Analógicos", 15f, COR_TEXTO_FRACO, negrito = true).apply { setPadding(0, dp(16), 0, dp(8)) })
         listOf(
             Triple("esq_x", "Esquerdo · horizontal", "Inverte o sentido do analógico esquerdo na horizontal"),
             Triple("esq_y", "Esquerdo · vertical", "Inverte o sentido do analógico esquerdo na vertical"),
@@ -450,7 +462,7 @@ class LibraryActivity : ComponentActivity() {
         ).forEach { (chave, rotulo, descricao) ->
             val invertido = ajustes.inverter(chave)
             addView(
-                linhaOpcao(rotulo, descricao, if (invertido) "Invertido" else "Normal") {
+                linhaOpcao(rotulo, descricao, if (invertido) "Invertido" else "Normal", grande = true) {
                     ajustes.definirInverter(chave, !invertido)
                     atualizarPainel()
                 },
@@ -462,8 +474,9 @@ class LibraryActivity : ComponentActivity() {
                 "Zona morta dos analógicos",
                 "Área central que ignora pequenos movimentos",
                 "${ajustes.zonaMorta}%",
+                grande = true,
             ) {
-                ajustes.zonaMorta = proximo(ajustes.zonaMorta, listOf(5, 10, 20))
+                ajustes.zonaMorta = proximoItem(ajustes.zonaMorta, listOf(5, 10, 20))
                 atualizarPainel()
             },
             LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(16) },
@@ -484,22 +497,22 @@ class LibraryActivity : ComponentActivity() {
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(18), dp(14), dp(18), dp(14))
+            setPadding(dp(20), dp(19), dp(20), dp(19))
             isFocusable = true
             isClickable = true
             background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
+                cornerRadius = dp(16).toFloat()
                 setColor(COR_SUPERFICIE)
             }
             setOnClickListener {
                 aguardandoBit = item.bit
                 atualizarPainel()
             }
-            addView(texto(item.nome, 16f, COR_TEXTO, negrito = true), LinearLayout.LayoutParams(0, WRAP, 1f))
+            addView(texto(item.nome, 17f, COR_TEXTO, negrito = true), LinearLayout.LayoutParams(0, WRAP, 1f))
             addView(
                 texto(
                     if (aguardando) "Pressione uma tecla…" else nomeDaTecla(codigo),
-                    15f,
+                    16f,
                     if (aguardando) COR_ALERTA else COR_ACENTO,
                     negrito = true,
                 ),
@@ -507,7 +520,7 @@ class LibraryActivity : ComponentActivity() {
         }
     }
 
-    private fun linhaMenu(rotulo: String, aoTocar: () -> Unit): View = LinearLayout(this).apply {
+    private fun linhaMenu(rotulo: String, descricao: String, aoTocar: () -> Unit): View = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(18), dp(18), dp(18), dp(18))
@@ -518,36 +531,198 @@ class LibraryActivity : ComponentActivity() {
             setColor(COR_SUPERFICIE)
         }
         setOnClickListener { aoTocar() }
-        addView(texto(rotulo, 16f, COR_TEXTO, negrito = true), LinearLayout.LayoutParams(0, WRAP, 1f))
+        addView(
+            LinearLayout(this@LibraryActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(texto(rotulo, 17f, COR_TEXTO, negrito = true))
+                addView(texto(descricao, 13f, COR_TEXTO_FRACO))
+            },
+            LinearLayout.LayoutParams(0, WRAP, 1f),
+        )
         addView(texto("›", 22f, COR_TEXTO_FRACO))
     }
 
     /** Linha de opção: rótulo e descrição à esquerda, valor atual à direita. Toque altera o valor. */
-    private fun linhaOpcao(rotulo: String, descricao: String, valor: String, aoTocar: () -> Unit): View =
+    private fun linhaOpcao(
+        rotulo: String,
+        descricao: String,
+        valor: String,
+        grande: Boolean = false,
+        aoTocar: () -> Unit,
+    ): View =
         LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(18), dp(16), dp(18), dp(16))
+            setPadding(
+                dp(if (grande) 20 else 18),
+                dp(if (grande) 19 else 16),
+                dp(if (grande) 20 else 18),
+                dp(if (grande) 19 else 16),
+            )
             isFocusable = true
             isClickable = true
             background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
+                cornerRadius = dp(if (grande) 16 else 14).toFloat()
                 setColor(COR_SUPERFICIE)
             }
             setOnClickListener { aoTocar() }
             addView(
                 LinearLayout(this@LibraryActivity).apply {
                     orientation = LinearLayout.VERTICAL
-                    addView(texto(rotulo, 16f, COR_TEXTO, negrito = true))
-                    addView(texto(descricao, 13f, COR_TEXTO_FRACO))
+                    addView(texto(rotulo, if (grande) 17f else 16f, COR_TEXTO, negrito = true))
+                    addView(texto(descricao, if (grande) 14f else 13f, COR_TEXTO_FRACO))
                 },
                 LinearLayout.LayoutParams(0, WRAP, 1f),
             )
-            addView(texto(valor, 15f, COR_ACENTO, negrito = true))
+            addView(texto(valor, if (grande) 16f else 15f, COR_ACENTO, negrito = true))
         }
 
+    /** Resolução do quadro, suavização, escala e contador de quadros. */
+    private fun LinearLayout.adicionarGraficos() {
+        val resolucoes = Ajustes.RESOLUCOES.map { it.rotulo }
+        addView(
+            linhaOpcao(
+                "Resolução do quadro",
+                "Tamanho em que a GPU desenha antes de exibir",
+                ajustes.resolucao,
+            ) {
+                ajustes.resolucao = proximoItem(ajustes.resolucao, resolucoes)
+                atualizarPainel()
+            },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(8) },
+        )
+        addView(
+            linhaOpcao(
+                "Suavização da imagem",
+                "Filtro bilinear ao ampliar o quadro",
+                if (ajustes.suavizar) "Ligada" else "Desligada",
+            ) {
+                ajustes.suavizar = !ajustes.suavizar
+                atualizarPainel()
+            },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(8) },
+        )
+        addView(
+            linhaOpcao(
+                "Preencher a tela",
+                "Corta as bordas do quadro para ocupar toda a tela",
+                if (ajustes.preencherTela) "Ligado" else "Desligado",
+            ) {
+                ajustes.preencherTela = !ajustes.preencherTela
+                atualizarPainel()
+            },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(8) },
+        )
+        addView(
+            linhaOpcao(
+                "Contador de quadros",
+                "Mostra os quadros por segundo durante o jogo",
+                if (ajustes.mostrarFps) "Ligado" else "Desligado",
+            ) {
+                ajustes.mostrarFps = !ajustes.mostrarFps
+                atualizarPainel()
+            },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(12) },
+        )
+        addView(cartaoAviso("Resolução, suavização e escala valem ao abrir o próximo jogo."))
+    }
+
+    /** Volume, canais e buffer guardados para quando o núcleo tiver saída de áudio. */
+    private fun LinearLayout.adicionarAudio() {
+        addView(
+            cartaoAviso(
+                "O núcleo ainda não envia áudio. Estas opções ficam guardadas no aparelho e " +
+                    "passam a valer quando a SPU tiver saída de som.",
+            ),
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(14) },
+        )
+        addView(
+            linhaOpcao("Volume", "Volume da saída de áudio do jogo", "${ajustes.volume}%") {
+                ajustes.volume = proximoItem(ajustes.volume, (0..100 step 10).toList())
+                atualizarPainel()
+            },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(8) },
+        )
+        addView(
+            linhaOpcao("Mudo", "Silencia sem perder o volume guardado", if (ajustes.mudo) "Ligado" else "Desligado") {
+                ajustes.mudo = !ajustes.mudo
+                atualizarPainel()
+            },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(8) },
+        )
+        addView(
+            linhaOpcao("Canais", "Estéreo usa os dois lados; mono junta tudo no centro", if (ajustes.estereo) "Estéreo" else "Mono") {
+                ajustes.estereo = !ajustes.estereo
+                atualizarPainel()
+            },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(8) },
+        )
+        addView(
+            linhaOpcao("Buffer de áudio", "Buffer maior evita cortes; menor reduz o atraso", "${ajustes.bufferAudioMs} ms") {
+                ajustes.bufferAudioMs = proximoItem(ajustes.bufferAudioMs, listOf(32, 64, 128))
+                atualizarPainel()
+            },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(8) },
+        )
+    }
+
+    /** Perfil de velocidade, otimização extrema, lote, pausa e memória da máquina. */
+    private fun LinearLayout.adicionarDesempenho() {
+        val efetivo = ajustes.perfilEfetivo()
+        val perfis = Ajustes.PERFIS.map { it.id }
+        addView(
+            linhaOpcao("Perfil de velocidade", efetivo.descricao, efetivo.rotulo) {
+                ajustes.aplicarPerfil(proximoItem(ajustes.perfil, perfis))
+                atualizarPainel()
+            },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(8) },
+        )
+        addView(
+            linhaOpcao(
+                "Otimização extrema",
+                "Lote de ${Ajustes.LOTE_EXTREMO} rodadas, sem pausa e sem trabalho extra por quadro",
+                if (ajustes.otimizacaoExtrema) "Ligada" else "Desligada",
+            ) {
+                ajustes.definirOtimizacaoExtrema(!ajustes.otimizacaoExtrema)
+                atualizarPainel()
+            },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(8) },
+        )
+        addView(
+            linhaOpcao("Lote de rodadas", "Rodadas executadas por lote do laço de jogo", "${ajustes.loteRodadas}") {
+                val opcoes = listOf(500L, 1000L, 2000L, 4000L, 8000L, Ajustes.LOTE_EXTREMO)
+                ajustes.loteRodadas = proximoItem(ajustes.loteRodadas, opcoes)
+                ajustes.ajusteManual()
+                atualizarPainel()
+            },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(8) },
+        )
+        addView(
+            linhaOpcao("Pausa entre lotes", "0 ms deixa o laço rodar sem espera", "${ajustes.intervaloMs} ms") {
+                ajustes.intervaloMs = proximoItem(ajustes.intervaloMs, listOf(0L, 4L, 8L, 16L, 33L, 50L))
+                ajustes.ajusteManual()
+                atualizarPainel()
+            },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(8) },
+        )
+        addView(
+            linhaOpcao("Memória da máquina", "RAM da máquina virtual; vale ao abrir o jogo", "${ajustes.memoriaMb} MB") {
+                ajustes.memoriaMb = proximoItem(ajustes.memoriaMb, listOf(128, 256, 512))
+                atualizarPainel()
+            },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(16) },
+        )
+        addView(
+            botao("Restaurar desempenho padrão") {
+                ajustes.restaurarDesempenho()
+                atualizarPainel()
+            },
+            LinearLayout.LayoutParams(MATCH, WRAP),
+        )
+    }
+
     /** Próximo valor de uma lista de opções, dando a volta no fim. */
-    private fun proximo(atual: Int, opcoes: List<Int>): Int =
+    private fun <T> proximoItem(atual: T, opcoes: List<T>): T =
         opcoes[(opcoes.indexOf(atual) + 1) % opcoes.size]
 
     // ---- Sobre -----------------------------------------------------------

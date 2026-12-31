@@ -7,6 +7,8 @@ class Ajustes(context: Context) {
 
     private val prefs = context.getSharedPreferences("ajustes", Context.MODE_PRIVATE)
 
+    // ---- Controles --------------------------------------------------------
+
     /** Zona morta dos analógicos, em porcentagem do curso (5, 10 ou 20). */
     var zonaMorta: Int
         get() = prefs.getInt("zona_morta", 10)
@@ -53,5 +55,190 @@ class Ajustes(context: Context) {
         PadInput.BOTOES.forEach { editor.remove("tecla_${it.bit}") }
         listOf("esq_x", "esq_y", "dir_x", "dir_y").forEach { editor.remove("inv_$it") }
         editor.remove("zona_morta").apply()
+    }
+
+    // ---- Gráficos e vídeo -------------------------------------------------
+
+    /** Resolução do quadro da GPU, uma das [RESOLUCOES]. Vale ao abrir um jogo. */
+    var resolucao: String
+        get() = prefs.getString("resolucao", RESOLUCAO_PADRAO) ?: RESOLUCAO_PADRAO
+        set(valor) = prefs.edit().putString("resolucao", valor).apply()
+
+    /** Resolução escolhida agora, com largura e altura em pixels. */
+    val resolucaoAtual: Resolucao
+        get() = RESOLUCOES.firstOrNull { it.rotulo == resolucao }
+            ?: RESOLUCOES.first { it.rotulo == RESOLUCAO_PADRAO }
+
+    /** Suavização bilinear ao ampliar o quadro (desligada deixa os pixels nítidos). */
+    var suavizar: Boolean
+        get() = prefs.getBoolean("suavizar", true)
+        set(valor) = prefs.edit().putBoolean("suavizar", valor).apply()
+
+    /** Preenche a tela cortando as bordas do quadro (desligado ajusta sem cortar). */
+    var preencherTela: Boolean
+        get() = prefs.getBoolean("preencher_tela", false)
+        set(valor) = prefs.edit().putBoolean("preencher_tela", valor).apply()
+
+    // ---- Áudio ------------------------------------------------------------
+
+    /** Volume da saída de áudio, de 0 a 100. */
+    var volume: Int
+        get() = prefs.getInt("volume", 80).coerceIn(0, 100)
+        set(valor) = prefs.edit().putInt("volume", valor.coerceIn(0, 100)).apply()
+
+    /** Silencia a saída sem perder o volume guardado. */
+    var mudo: Boolean
+        get() = prefs.getBoolean("mudo", false)
+        set(valor) = prefs.edit().putBoolean("mudo", valor).apply()
+
+    /** Estéreo (true) ou mono (false). */
+    var estereo: Boolean
+        get() = prefs.getBoolean("estereo", true)
+        set(valor) = prefs.edit().putBoolean("estereo", valor).apply()
+
+    /** Tamanho do buffer de áudio, em milissegundos (32, 64 ou 128). */
+    var bufferAudioMs: Int
+        get() = prefs.getInt("buffer_audio_ms", 64)
+        set(valor) = prefs.edit().putInt("buffer_audio_ms", valor).apply()
+
+    // ---- Desempenho -------------------------------------------------------
+
+    /** Perfil de velocidade escolhido (um dos [PERFIS]) ou "personalizado". */
+    var perfil: String
+        get() = prefs.getString("perfil", ID_EQUILIBRADO) ?: ID_EQUILIBRADO
+        set(valor) = prefs.edit().putString("perfil", valor).apply()
+
+    /** Rodadas executadas por lote no laço de jogo. */
+    var loteRodadas: Long
+        get() = prefs.getLong("lote_rodadas", LOTE_PADRAO).coerceIn(500L, LOTE_EXTREMO)
+        set(valor) = prefs.edit().putLong("lote_rodadas", valor.coerceIn(500L, LOTE_EXTREMO)).apply()
+
+    /** Pausa entre lotes, em milissegundos (0 = sem pausa). */
+    var intervaloMs: Long
+        get() = prefs.getLong("intervalo_ms", INTERVALO_PADRAO).coerceIn(0L, 100L)
+        set(valor) = prefs.edit().putLong("intervalo_ms", valor.coerceIn(0L, 100L)).apply()
+
+    /** RAM da máquina virtual, em megabytes (128, 256 ou 512). Vale ao abrir um jogo. */
+    var memoriaMb: Int
+        get() = prefs.getInt("memoria_mb", 256)
+        set(valor) = prefs.edit().putInt("memoria_mb", valor).apply()
+
+    /** Otimização extrema: lote máximo, nenhuma pausa e menos trabalho extra por quadro. */
+    val otimizacaoExtrema: Boolean
+        get() = prefs.getBoolean("otimizacao_extrema", false)
+
+    /** Liga ou desliga a otimização extrema, guardando o perfil anterior para voltar depois. */
+    fun definirOtimizacaoExtrema(ligada: Boolean) {
+        if (ligada == otimizacaoExtrema) return
+        if (ligada) {
+            prefs.edit()
+                .putString("perfil_anterior", perfil)
+                .putString("perfil", ID_EXTREMO)
+                .putLong("lote_rodadas", LOTE_EXTREMO)
+                .putLong("intervalo_ms", 0L)
+                .putBoolean("otimizacao_extrema", true)
+                .apply()
+        } else {
+            val anterior = PERFIS.firstOrNull { it.id == prefs.getString("perfil_anterior", null) } ?: PERFIS.first()
+            prefs.edit()
+                .putBoolean("otimizacao_extrema", false)
+                .putString("perfil", anterior.id)
+                .putLong("lote_rodadas", anterior.lote)
+                .putLong("intervalo_ms", anterior.intervaloMs)
+                .apply()
+        }
+    }
+
+    /** Aplica um perfil de velocidade: lote e pausa do preset, e desliga a otimização extrema. */
+    fun aplicarPerfil(id: String) {
+        val p = PERFIS.firstOrNull { it.id == id } ?: return
+        prefs.edit()
+            .putBoolean("otimizacao_extrema", false)
+            .putString("perfil", p.id)
+            .putLong("lote_rodadas", p.lote)
+            .putLong("intervalo_ms", p.intervaloMs)
+            .apply()
+    }
+
+    /** Marca que o lote ou a pausa foram ajustados à mão: o perfil vira "personalizado". */
+    fun ajusteManual() {
+        prefs.edit().putBoolean("otimizacao_extrema", false).putString("perfil", ID_PERSONALIZADO).apply()
+    }
+
+    /** Volta o desempenho ao padrão: perfil equilibrado, 256 MB e sem otimização extrema. */
+    fun restaurarDesempenho() {
+        val p = PERFIS.first { it.id == ID_EQUILIBRADO }
+        prefs.edit()
+            .putBoolean("otimizacao_extrema", false)
+            .remove("perfil_anterior")
+            .putString("perfil", p.id)
+            .putLong("lote_rodadas", p.lote)
+            .putLong("intervalo_ms", p.intervaloMs)
+            .putInt("memoria_mb", 256)
+            .apply()
+    }
+
+    /** Perfil que o laço de jogo deve usar agora, já com a otimização extrema aplicada. */
+    fun perfilEfetivo(): PerfilVelocidade {
+        if (otimizacaoExtrema) {
+            val extremo = PERFIS.first { it.id == ID_EXTREMO }
+            return extremo.copy(
+                rotulo = "Extremo",
+                descricao = "Otimização extrema: lote máximo e nenhuma pausa",
+                lote = loteRodadas,
+                intervaloMs = intervaloMs,
+                extremo = true,
+            )
+        }
+        val preset = PERFIS.firstOrNull { it.id == perfil }
+        if (preset != null && preset.lote == loteRodadas && preset.intervaloMs == intervaloMs) return preset
+        return PerfilVelocidade(
+            ID_PERSONALIZADO,
+            "Personalizado",
+            "Ajuste manual de lote e pausa",
+            loteRodadas,
+            intervaloMs,
+            false,
+        )
+    }
+
+    /** Uma resolução de quadro: texto exibido e tamanho em pixels. */
+    data class Resolucao(val rotulo: String, val largura: Int, val altura: Int)
+
+    /** Um perfil de velocidade: o que aparece na tela e o par lote/pausa que ele grava. */
+    data class PerfilVelocidade(
+        val id: String,
+        val rotulo: String,
+        val descricao: String,
+        val lote: Long,
+        val intervaloMs: Long,
+        val extremo: Boolean,
+    )
+
+    companion object {
+        const val RESOLUCAO_PADRAO = "1280×720"
+        const val ID_EQUILIBRADO = "equilibrado"
+        const val ID_EXTREMO = "extremo"
+        const val ID_PERSONALIZADO = "personalizado"
+        const val LOTE_PADRAO = 2000L
+        const val INTERVALO_PADRAO = 33L
+        const val LOTE_EXTREMO = 16000L
+
+        /** Resoluções oferecidas, da menor (mais rápida) para a maior (mais nítida). */
+        val RESOLUCOES: List<Resolucao> = listOf(
+            Resolucao("480×272", 480, 272),
+            Resolucao("640×480", 640, 480),
+            Resolucao("854×480", 854, 480),
+            Resolucao("1280×720", 1280, 720),
+            Resolucao("1920×1080", 1920, 1080),
+        )
+
+        /** Perfis de velocidade, do mais econômico ao mais rápido. */
+        val PERFIS: List<PerfilVelocidade> = listOf(
+            PerfilVelocidade("economico", "Econômico", "Poupa bateria e aquece menos", 1000L, 50L, false),
+            PerfilVelocidade(ID_EQUILIBRADO, "Equilibrado", "Ritmo padrão, perto de 30 fps", LOTE_PADRAO, INTERVALO_PADRAO, false),
+            PerfilVelocidade("rapido", "Rápido", "Lotes maiores e pausa curta", 4000L, 8L, false),
+            PerfilVelocidade("extremo", "Extremo", "Sem pausa entre lotes", 8000L, 0L, false),
+        )
     }
 }
